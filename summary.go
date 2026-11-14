@@ -15,15 +15,29 @@ type SkillStats struct {
 	Efficiency                                         int
 }
 
+// RallyStats attributes completed rallies to the player who served or received.
+type RallyStats struct {
+	ServeRallies, Breakpoints, ReceptionRallies, ReceptionWins int
+}
+
+// PlayerPeriod contains a player's statistics in one set.
+type PlayerPeriod struct {
+	Serve, Reception, Attack, Block, Dig, Set, Freeball SkillStats
+	Rallies                                             RallyStats
+}
+
 // Player contains the statistics displayed in a player or team-total row.
 type Player struct {
-	Number                          int
-	Name                            string
-	Serve, Reception, Attack, Block SkillStats
-	Starting                        [6]string
-	StartingSetter                  [6]bool
-	SubstitutedFor                  [6][]int
-	Libero                          bool
+	Number                                              int
+	Name                                                string
+	Serve, Reception, Attack, Block, Dig, Set, Freeball SkillStats
+	Sets                                                map[int]*PlayerPeriod
+	Rallies                                             RallyStats
+	Rotations                                           [7]RallyStats
+	Starting                                            [6]string
+	StartingSetter                                      [6]bool
+	SubstitutedFor                                      [6][]int
+	Libero                                              bool
 }
 
 // Team contains a roster and statistics, including contacts by unknown players.
@@ -139,11 +153,13 @@ func Analyze(f *dvw.File) (*Summary, error) {
 	options := f.ScoutCodeOptions()
 	// Unmatched optional combination metadata does not affect basic statistics.
 	options.AttackCombinations, options.SetterCalls = nil, nil
+	codes := make([]dvw.ScoutCode, len(records))
 	for n, record := range records {
 		code, err := dvw.ParseScoutCodeWithOptions(record.Code, options)
 		if err != nil {
 			return nil, fmt.Errorf("scout row %d: %w", n+1, err)
 		}
+		codes[n] = code
 		if code.Point {
 			set, err := strconv.Atoi(record.SetNumber)
 			if err != nil || set < 1 {
@@ -167,6 +183,11 @@ func Analyze(f *dvw.File) (*Summary, error) {
 		if !code.HasKnownEvaluation() {
 			out.Warnings = append(out.Warnings, fmt.Sprintf(
 				"Row %d (%s): unsupported evaluation; counted as a neutral contact", n+1, code.Raw,
+			))
+		}
+		if set, err := strconv.Atoi(record.SetNumber); err != nil || set < 1 {
+			out.Warnings = append(out.Warnings, fmt.Sprintf(
+				"Row %d (%s): missing or invalid set number; included in match totals only", n+1, code.Raw,
 			))
 		}
 		i := 0
@@ -194,7 +215,7 @@ func Analyze(f *dvw.File) (*Summary, error) {
 	if len(out.Scores) == 0 {
 		out.Warnings = append(out.Warnings, "No point records: set scores and score progression unavailable")
 	}
-	if err := enrichSummary(out, f, records, options); err != nil {
+	if err := enrichSummary(out, f, records, codes); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -211,9 +232,42 @@ func countContact(player *Player, code dvw.ScoutCode) {
 		stats = &player.Attack
 	case code.IsSkill(dvw.ScoutSkillBlock):
 		stats = &player.Block
+	case code.IsSkill(dvw.ScoutSkillDig):
+		stats = &player.Dig
+	case code.IsSkill(dvw.ScoutSkillSet):
+		stats = &player.Set
+	case code.IsSkill(dvw.ScoutSkillFreeball):
+		stats = &player.Freeball
 	default:
 		return
 	}
+	countSkill(stats, code)
+}
+
+func countPeriodContact(period *PlayerPeriod, code dvw.ScoutCode) {
+	var stats *SkillStats
+	switch {
+	case code.IsSkill(dvw.ScoutSkillServe):
+		stats = &period.Serve
+	case code.IsSkill(dvw.ScoutSkillReception):
+		stats = &period.Reception
+	case code.IsSkill(dvw.ScoutSkillAttack):
+		stats = &period.Attack
+	case code.IsSkill(dvw.ScoutSkillBlock):
+		stats = &period.Block
+	case code.IsSkill(dvw.ScoutSkillDig):
+		stats = &period.Dig
+	case code.IsSkill(dvw.ScoutSkillSet):
+		stats = &period.Set
+	case code.IsSkill(dvw.ScoutSkillFreeball):
+		stats = &period.Freeball
+	default:
+		return
+	}
+	countSkill(stats, code)
+}
+
+func countSkill(stats *SkillStats, code dvw.ScoutCode) {
 	stats.Total++
 	if code.IsSkill(dvw.ScoutSkillServe) {
 		if code.IsAce() || code.IsPositiveEvaluation() {
@@ -231,7 +285,12 @@ func countContact(player *Player, code dvw.ScoutCode) {
 			stats.Efficiency--
 		}
 	}
-	if code.IsEvaluationError() {
+	if code.IsSkill(dvw.ScoutSkillDig) || code.IsSkill(dvw.ScoutSkillSet) || code.IsSkill(dvw.ScoutSkillFreeball) {
+		if code.IsPositiveEvaluation() {
+			stats.Positive++
+		}
+	}
+	if code.IsError() {
 		stats.Errors++
 	}
 	if code.IsAce() || code.IsWinningAttack() || code.IsWinningBlock() {
@@ -247,6 +306,9 @@ func countContact(player *Player, code dvw.ScoutCode) {
 		if code.IsPerfectReception() {
 			stats.Perfect++
 		}
+	}
+	if code.IsSkill(dvw.ScoutSkillBlock) {
+		stats.Efficiency = stats.Winners - stats.Errors
 	}
 }
 

@@ -21,6 +21,13 @@ GOCACHE=/tmp/go-volleyreport-build-cache go build -o /tmp/volley-report ./cmd/vo
 
 Sample DVW files are included in `testdata/`.
 
+Use `-report extended` to keep the match tables on page one, put one score
+chart per set on page two, and add one statistics page per rostered player.
+Player pages include skill totals, outcome pie charts, match rates,
+per-set skill splits, and serve/reception rally results by set and setter position.
+Charts retain the same scale; a shorter set's plotted area ends earlier.
+Block efficiency is `(block kills - block errors) / recorded block contacts`.
+
 ## Install
 
 Go 1.26.1 or newer is required.

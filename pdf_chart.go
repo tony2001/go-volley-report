@@ -14,6 +14,13 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
+const (
+	chartImageWidth       = 1900
+	chartImageHeight      = 480
+	chartPlotLeft         = 90
+	chartPlotRightPadding = 10
+)
+
 type chartMark struct {
 	point image.Point
 	team  int
@@ -21,8 +28,15 @@ type chartMark struct {
 }
 
 func scoreChart(s *Summary) ([]byte, error) {
-	const width, height = 1900, 480
-	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	return scoreChartWithWidth(s, 1)
+}
+
+func scoreChartWithWidth(s *Summary, widthRatio float64) ([]byte, error) {
+	const top, bottom, zero = 25, 435, 235
+	widthRatio = max(0.01, min(1.0, widthRatio))
+	fullRight := chartImageWidth - chartPlotRightPadding
+	right := chartPlotLeft + int(float64(fullRight-chartPlotLeft)*widthRatio)
+	img := image.NewRGBA(image.Rect(0, 0, chartImageWidth, chartImageHeight))
 	draw.Draw(img, img.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
 	parsed, err := opentype.Parse(reportFont)
 	if err != nil {
@@ -42,7 +56,6 @@ func scoreChart(s *Summary) ([]byte, error) {
 		d.Src = image.NewUniform(secondColor)
 		d.DrawString(second)
 	}
-	const left, right, top, bottom, zero = 90, width - 10, 25, 435, 235
 	maximum := 4
 	for _, score := range s.Scores {
 		maximum = max(maximum, abs(score.Home-score.Away))
@@ -51,17 +64,17 @@ func scoreChart(s *Summary) ([]byte, error) {
 	scale := 150 / float64(maximum)
 	for tick := -maximum; tick <= maximum; tick += 4 {
 		y := zero - int(float64(tick)*scale)
-		drawLine(img, left, y, right, y, color.RGBA{225, 225, 225, 255})
+		drawLine(img, chartPlotLeft, y, right, y, color.RGBA{225, 225, 225, 255})
 		label(57, y+5, fmt.Sprint(tick))
 	}
 	label(2, 18, "Home lead")
-	label(2, height-5, "Away lead")
+	label(2, chartImageHeight-5, "Away lead")
 	groups := map[int][]Score{}
 	for _, score := range s.Scores {
 		groups[score.Set] = append(groups[score.Set], score)
 	}
-	x := left
-	span := right - left
+	x := chartPlotLeft
+	span := right - chartPlotLeft
 	marks := []chartMark{}
 	for _, set := range s.Sets {
 		points := groups[set.Number]
@@ -96,7 +109,7 @@ func scoreChart(s *Summary) ([]byte, error) {
 				team:  event.Team, kind: event.Kind,
 			})
 		}
-		label(x+4, height-20, fmt.Sprintf("Set %d", set.Number))
+		label(x+4, chartImageHeight-20, fmt.Sprintf("Set %d", set.Number))
 		// Per-set annotations provide context above and below the score-difference area.
 		for team := 0; team < 2; team++ {
 			p := s.Teams[team].Sets[set.Number]
@@ -105,7 +118,7 @@ func scoreChart(s *Summary) ([]byte, error) {
 			}
 			y := 45
 			if team == 1 {
-				y = height - 110
+				y = chartImageHeight - 110
 			}
 			metricLine(x+6, y, fmt.Sprintf("BP %d/%d", p.Breakpoints, p.ServeRallies), fmt.Sprintf("SO %d/%d", p.Sideouts, p.ReceiveRallies),
 				performanceColor(p.Breakpoints, p.ServeRallies, 0, 0.4, 0.6), performanceColor(p.Sideouts, p.ReceiveRallies, 0, 0.4, 0.6))
@@ -139,19 +152,21 @@ func scoreChart(s *Summary) ([]byte, error) {
 		}
 		x += setWidth
 	}
-	drawLine(img, left, zero, right, zero, color.RGBA{70, 70, 70, 255})
-	for _, mark := range placeChartMarks(marks, left, right, top, bottom) {
+	drawLine(img, chartPlotLeft, zero, right, zero, color.RGBA{70, 70, 70, 255})
+	for _, mark := range placeChartMarks(marks, chartPlotLeft, right, top, bottom) {
 		drawChartMark(img, mark.point.X, mark.point.Y, mark.kind)
 	}
 	if len(s.ChartEvents)+len(s.Timeouts) > 0 {
 		legend := []struct{ kind, text string }{
 			{"timeout", "Timeout"}, {"ace", "Ace"}, {"error", "Error"}, {"block", "Block kill"},
 		}
-		legendX := right - 370
-		for _, entry := range legend {
-			drawChartMark(img, legendX, 14, entry.kind)
-			label(legendX+13, 19, entry.text)
-			legendX += 13 + len(entry.text)*8 + 17
+		if right-chartPlotLeft >= 400 {
+			legendX := right - 370
+			for _, entry := range legend {
+				drawChartMark(img, legendX, 14, entry.kind)
+				label(legendX+13, 19, entry.text)
+				legendX += 13 + len(entry.text)*8 + 17
+			}
 		}
 	}
 	if err := face.Close(); err != nil {

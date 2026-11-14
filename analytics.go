@@ -37,7 +37,7 @@ type rallyContact struct {
 	rotations [2]int
 }
 
-func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, options dvw.ScoutCodeOptions) error {
+func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, codes []dvw.ScoutCode) error {
 	var err error
 	setInfo := map[int]*SetInfo{}
 	if section := f.Section(dvw.SectionSet); section != nil {
@@ -83,7 +83,8 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, options
 	pointCount := 0
 	previous := Score{}
 	setterFound := map[int][2]bool{}
-	for _, record := range records {
+	for i, record := range records {
+		code := codes[i]
 		set, _ := strconv.Atoi(record.SetNumber)
 		if set < 1 {
 			continue
@@ -93,10 +94,6 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, options
 			previous = Score{}
 			currentSet = set
 			pointCount = 0
-		}
-		code, err := dvw.ParseScoutCodeWithOptions(record.Code, options)
-		if err != nil {
-			continue
 		}
 		if set <= 6 && code.Substitution {
 			readSubstitution(out, code, set-1)
@@ -192,6 +189,11 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, options
 			rotation = 0
 		}
 		countContact(&period(team, set).Player, code)
+		if !code.UnknownPlayer {
+			if player := findPlayer(out, team, code.PlayerNumber); player != nil {
+				countPeriodContact(playerSet(player, set), code)
+			}
+		}
 		if rotation > 0 {
 			countContact(&out.Teams[team].Rotations[rotation].Player, code)
 		}
@@ -218,6 +220,25 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, options
 	}
 	sort.Slice(out.Sets, func(i, j int) bool { return out.Sets[i].Number < out.Sets[j].Number })
 	return nil
+}
+
+func findPlayer(out *Summary, team, number int) *Player {
+	for i := range out.Teams[team].Players {
+		if out.Teams[team].Players[i].Number == number {
+			return &out.Teams[team].Players[i]
+		}
+	}
+	return nil
+}
+
+func playerSet(player *Player, set int) *PlayerPeriod {
+	if player.Sets == nil {
+		player.Sets = make(map[int]*PlayerPeriod)
+	}
+	if player.Sets[set] == nil {
+		player.Sets[set] = &PlayerPeriod{}
+	}
+	return player.Sets[set]
 }
 
 func startingSetter(lineup [6]string, position string) (int, bool) {
@@ -308,7 +329,43 @@ func rallyServerAndRotations(contacts []rallyContact) (int, [2]int) {
 }
 
 func addRallyResults(out *Summary, contacts []rallyContact, set, winner, server int, rotations [2]int, period func(int, int) *TeamPeriod) {
+	servePlayer := -1
+	receptionPlayer := [2]int{-1, -1}
+	serveRotation := 0
+	receptionRotation := [2]int{}
+	serveSeen := false
+	receptionSeen := [2]bool{}
+	for _, contact := range contacts {
+		team, ok := scoutTeamIndex(contact.code)
+		if !ok {
+			continue
+		}
+		if contact.code.IsSkill(dvw.ScoutSkillServe) && team == server && !serveSeen {
+			serveSeen = true
+			if !contact.code.UnknownPlayer {
+				servePlayer = contact.code.PlayerNumber
+				serveRotation = contact.rotation
+			}
+		}
+		if contact.code.IsSkill(dvw.ScoutSkillReception) && !receptionSeen[team] {
+			receptionSeen[team] = true
+			if !contact.code.UnknownPlayer {
+				receptionPlayer[team] = contact.code.PlayerNumber
+				receptionRotation[team] = contact.rotation
+			}
+		}
+	}
 	for team := range out.Teams {
+		if team == server && servePlayer >= 0 {
+			if player := findPlayer(out, team, servePlayer); player != nil {
+				recordPlayerRally(player, set, serveRotation, true, winner == team)
+			}
+		}
+		if receptionPlayer[team] >= 0 {
+			if player := findPlayer(out, team, receptionPlayer[team]); player != nil {
+				recordPlayerRally(player, set, receptionRotation[team], false, winner == team)
+			}
+		}
 		errors, opportunities := 0, 0
 		for _, contact := range contacts {
 			code := contact.code
@@ -341,6 +398,26 @@ func addRallyResults(out *Summary, contacts []rallyContact, set, winner, server 
 					p.Sideouts++
 				}
 			}
+		}
+	}
+}
+
+func recordPlayerRally(player *Player, set, rotation int, serving, won bool) {
+	for _, stats := range []*RallyStats{
+		&player.Rallies,
+		&player.Rotations[rotation],
+		&playerSet(player, set).Rallies,
+	} {
+		if serving {
+			stats.ServeRallies++
+			if won {
+				stats.Breakpoints++
+			}
+			continue
+		}
+		stats.ReceptionRallies++
+		if won {
+			stats.ReceptionWins++
 		}
 	}
 }
