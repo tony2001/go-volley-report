@@ -1,12 +1,10 @@
 package volleyreport
 
 import (
+	"errors"
 	"fmt"
 	"io"
 )
-
-// Report identifies a PDF report layout.
-type Report string
 
 const (
 	// ReportDefault selects the current indoor match-summary layout.
@@ -23,6 +21,9 @@ const (
 	ReportSetter Report = "setter"
 )
 
+// Report identifies a PDF report layout.
+type Report string
+
 // WritePDF renders the default report layout.
 func WritePDF(w io.Writer, summary *Summary) error {
 	return WritePDFWithReport(w, summary, ReportDefault)
@@ -32,7 +33,7 @@ func WritePDF(w io.Writer, summary *Summary) error {
 // An empty report name selects ReportDefault.
 func WritePDFWithReport(w io.Writer, summary *Summary, report Report) error {
 	if w == nil {
-		return fmt.Errorf("nil PDF output")
+		return errors.New("nil PDF output")
 	}
 	if report == "" {
 		report = ReportDefault

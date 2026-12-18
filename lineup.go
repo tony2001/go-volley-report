@@ -17,14 +17,14 @@ import (
 	"github.com/johnfercher/maroto/v2/pkg/props"
 )
 
-type lineupStyle int
-
 const (
 	lineupStarter lineupStyle = iota
 	lineupSetter
 	lineupSubstitute
 	lineupLibero
 )
+
+type lineupStyle int
 
 type lineupBadge struct {
 	label string
@@ -65,13 +65,13 @@ func playerBadge(p Player, set int) *lineupBadge {
 	return &lineupBadge{value, style}
 }
 
-func (b *lineupBadge) SetConfig(_ *entity.Config) {}
+func (*lineupBadge) SetConfig(_ *entity.Config) {}
 
 func (b *lineupBadge) GetStructure() *node.Node[core.Structure] {
 	return node.New(core.Structure{Type: "lineup_badge", Value: b.label})
 }
 
-func (b *lineupBadge) GetHeight(_ core.Provider, _ *entity.Cell) float64 { return 3.6 }
+func (*lineupBadge) GetHeight(_ core.Provider, _ *entity.Cell) float64 { return 3.6 }
 
 func (b *lineupBadge) Render(provider core.Provider, cell *entity.Cell) {
 	width := min(cell.Width-0.2, max(3.4, float64(len(b.label))*1.1))
@@ -111,8 +111,8 @@ func badgeBackground(style lineupStyle) []byte {
 		cy := max(inset+r, min(y, height-inset-r-1))
 		return (x-cx)*(x-cx)+(y-cy)*(y-cy) <= r*r
 	}
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
+	for y := range height {
+		for x := range width {
 			if !inside(x, y, 0) {
 				continue
 			}

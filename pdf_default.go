@@ -2,8 +2,10 @@ package volleyreport
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/johnfercher/maroto/v2"
 	"github.com/johnfercher/maroto/v2/pkg/components/col"
@@ -22,24 +24,26 @@ import (
 	"github.com/johnfercher/maroto/v2/pkg/props"
 )
 
-//go:embed fonts/RobotoCondensed-Regular.ttf
-var reportFont []byte
-
-//go:embed fonts/RobotoCondensed-Bold.ttf
-var reportBoldFont []byte
-
-var headerColor = props.Color{Red: 145, Green: 165, Blue: 176}
-var stripeColor = props.Color{Red: 237, Green: 237, Blue: 237}
-
 const reportGridSize = 1000
-
-type rowShade int
 
 const (
 	shadePlain rowShade = iota
 	shadeAlternate
 	shadeHeader
 )
+
+//go:embed fonts/RobotoCondensed-Regular.ttf
+var reportFont []byte
+
+//go:embed fonts/RobotoCondensed-Bold.ttf
+var reportBoldFont []byte
+
+var (
+	headerColor = props.Color{Red: 145, Green: 165, Blue: 176}
+	stripeColor = props.Color{Red: 237, Green: 237, Blue: 237}
+)
+
+type rowShade int
 
 // writeDefaultPDF renders the indoor ov1 report structure with grouped statistics,
 // set summaries, a score-difference plot, and rotation and attack-phase panels.
@@ -53,7 +57,7 @@ func writeExtendedPDF(w io.Writer, summary *Summary) error {
 
 func writeReportPDF(w io.Writer, summary *Summary, chartsOnSeparatePage bool) error {
 	if summary == nil {
-		return fmt.Errorf("nil summary")
+		return errors.New("nil summary")
 	}
 	fonts, err := fontrepository.New().
 		AddUTF8FontFromBytes("report", fontstyle.Normal, reportFont).
@@ -72,7 +76,7 @@ func writeReportPDF(w io.Writer, summary *Summary, chartsOnSeparatePage bool) er
 	}
 	reportHeader(m, summary)
 	m.AddRows(reportScopeRows(summary)...)
-	for i, team := range summary.Teams {
+	for i, team := range &summary.Teams {
 		if chartsOnSeparatePage && i > 0 {
 			m.AddRows(row.New(4))
 		}
@@ -262,8 +266,10 @@ func reportHeader(m core.Maroto, s *Summary) {
 	officials := col.New(215)
 	for _, c := range []core.Col{date, officials} {
 		for _, offset := range []float64{1.75, 8.75} {
-			c.Add(line.New(props.Line{Color: &stripeColor, Thickness: 3.5,
-				OffsetPercent: offset / 15 * 100, SizePercent: 100}))
+			c.Add(line.New(props.Line{
+				Color: &stripeColor, Thickness: 3.5,
+				OffsetPercent: offset / 15 * 100, SizePercent: 100,
+			}))
 		}
 	}
 	for i, value := range []string{"Date: " + s.Metadata.Date, "Time: " + s.Metadata.Time, "Season: " + s.Metadata.Season, "League: " + s.Metadata.League} {
@@ -299,7 +305,8 @@ func reportHeader(m core.Maroto, s *Summary) {
 func playerTable(m core.Maroto, team Team, sets []SetInfo, teamIndex int) {
 	n := min(len(sets), 6)
 	// Keep identical skill-column positions across teams; lineup space scales with sets.
-	widths := []int{25, 215 - 22*n}
+	widths := make([]int, 0, 18+n)
+	widths = append(widths, 25, 215-22*n)
 	for range n {
 		widths = append(widths, 22)
 	}
@@ -323,9 +330,9 @@ func playerTable(m core.Maroto, team Team, sets []SetInfo, teamIndex int) {
 	groups = append(groups, 45, 184, 184, 294, 53)
 	labels = append(labels, "Points", "Serve", "Reception", "Attack", "Blo")
 	m.AddRows(tableRow(groups, labels, shadeHeader, 4, 7.5, fontstyle.Normal))
-	headers := []string{"", ""}
+	headers := make([]string, 2, 18+n)
 	for _, set := range sets[:n] {
-		label := fmt.Sprint(set.Number)
+		label := strconv.Itoa(set.Number)
 		if set.FirstServe == teamIndex {
 			label += "*"
 		}
@@ -342,7 +349,8 @@ func playerTable(m core.Maroto, team Team, sets []SetInfo, teamIndex int) {
 		if !played {
 			continue
 		}
-		vals := []string{fmt.Sprint(p.Number), p.Name}
+		vals := make([]string, 0, 18+n)
+		vals = append(vals, strconv.Itoa(p.Number), p.Name)
 		for range n {
 			vals = append(vals, "")
 		}
@@ -363,7 +371,7 @@ func count(n int) string {
 	if n == 0 {
 		return ""
 	}
-	return fmt.Sprint(n)
+	return strconv.Itoa(n)
 }
 
 func attackEfficiency(s SkillStats) int {
@@ -377,7 +385,8 @@ func playerValues(p Player) []string {
 
 func setTable(m core.Maroto, team Team, sets []SetInfo) {
 	// Staff occupies the left 18%; set summaries occupy the remaining width.
-	widths := []int{180, 45}
+	widths := make([]int, 0, 25)
+	widths = append(widths, 180, 45)
 	for range 5 {
 		widths = append(widths, 30)
 	}
@@ -451,7 +460,7 @@ func footerTables(m core.Maroto, s *Summary) {
 	allWidths = append(allWidths, phaseWidths...)
 	allWidths = append(allWidths, 8)
 	allWidths = append(allWidths, rotationWidths[1]...)
-	header := []string{""}
+	header := make([]string, 1, 12+len(teamRotationOrders[0])+len(teamRotationOrders[1]))
 	for _, position := range teamRotationOrders[0] {
 		header = append(header, fmt.Sprintf("P%d", position))
 	}
@@ -463,21 +472,22 @@ func footerTables(m core.Maroto, s *Summary) {
 	metrics := []string{"Pts diff", "N srv", "BP%", "srvEff%", "N rec", "modSO%", "recEff%"}
 	for j, metric := range metrics {
 		values := []string{}
-		for team := 0; team < 2; team++ {
+		for team := range 2 {
 			values = append(values, metric)
 			for _, rotation := range teamRotationOrders[team] {
 				values = append(values, rotationValue(s.Teams[team].Rotations[rotation], j))
 			}
 			if team == 0 {
 				values = append(values, "")
-				if j%2 == 0 && j < 6 {
+				switch {
+				case j%2 == 0 && j < 6:
 					names := []string{"1st attack after pos. reception (R+#)", "1st attack after neg. reception (R-!)", "Attack in transition"}
 					// Phase titles span the central panel on alternating rows.
 					values = append(values, names[j/2], "", "", "", "", "", "", "")
-				} else if j < 6 {
+				case j < 6:
 					a, b := s.Teams[0].Phases[j/2], s.Teams[1].Phases[j/2]
 					values = append(values, count(a.Errors), count(a.Blocked), percent(a.Winners, a.Total), count(a.Total), count(b.Total), percent(b.Winners, b.Total), count(b.Blocked), count(b.Errors))
-				} else {
+				default:
 					values = append(values, "", "", "", "", "", "", "", "")
 				}
 				values = append(values, "")
@@ -490,8 +500,7 @@ func footerTables(m core.Maroto, s *Summary) {
 			leftEnd := len(rotationWidths[0])
 			centerEnd := leftEnd + 2 + len(phaseWidths)
 			vs := append([]string{}, values[:leftEnd]...)
-			vs = append(vs, "", values[leftEnd+1])
-			vs = append(vs, "")
+			vs = append(vs, "", values[leftEnd+1], "")
 			vs = append(vs, values[centerEnd:]...)
 			addSeparatedRow(tableRow(ws, vs, alternatingShade(j+1), 3.7, 5.8, fontstyle.Normal), leftEnd, leftEnd+2)
 		} else {
@@ -540,16 +549,19 @@ func legendRows() []core.Row {
 		{{"Err", "Errors"}, {"K%", "Attack kill%"}, {"Rec eff%", "Reception efficiency"}, {"n", "Starting setter"}},
 		{{"Blo", "Blocked"}, {"modSO%", "SO% on non-error serves"}, {"L / Set *", "Libero / first serve"}, {"p", "Substituted for player p"}},
 	}
-	rows := []core.Row{tableRow(
+	rows := make([]core.Row, 0, 1+len(entries))
+	rows = append(rows, tableRow(
 		[]int{250, 250, 250, 250},
 		[]string{"Scoring", "Skill Results", "Efficiency", "Lineups"},
 		shadeHeader, 3.5, 7.5, fontstyle.Normal,
-	)}
+	))
 	for i, entriesRow := range entries {
 		columns := make([]core.Col, 0, 8)
 		for j, entry := range entriesRow {
-			label := text.NewCol(65, entry[0], props.Text{Size: 6.7, Top: 0.5, Left: 1,
-				Color: &props.Color{Red: 40, Green: 65, Blue: 80}})
+			label := text.NewCol(65, entry[0], props.Text{
+				Size: 6.7, Top: 0.5, Left: 1,
+				Color: &props.Color{Red: 40, Green: 65, Blue: 80},
+			})
 			if j == 3 {
 				label = col.New(65).Add(&lineupBadge{entry[0], lineupStyle(i)})
 			}
@@ -570,7 +582,7 @@ func legendRows() []core.Row {
 func rotationValue(p TeamPeriod, metric int) string {
 	switch metric {
 	case 0:
-		return fmt.Sprint(p.PointsFor - p.PointsAgainst)
+		return strconv.Itoa(p.PointsFor - p.PointsAgainst)
 	case 1:
 		return count(p.Serve.Total)
 	case 2:

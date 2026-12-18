@@ -40,16 +40,16 @@ func performanceColor(n, total, side int, low, high float64) color.RGBA {
 // continuity correction used by R's one-sample stats::prop.test(n, total).
 func proportionIntervalWidth(n, total int) float64 {
 	const z = 1.959963984540054
-	N := float64(total)
-	p := float64(n) / N
-	correction := min(0.5, math.Abs(float64(n)-N*0.5)) / N
-	z22n := z * z / (2 * N)
+	sampleSize := float64(total)
+	p := float64(n) / sampleSize
+	correction := min(0.5, math.Abs(float64(n)-sampleSize*0.5)) / sampleSize
+	z22n := z * z / (2 * sampleSize)
 	lower, upper := 0.0, 1.0
 	if pc := p - correction; pc > 0 {
-		lower = (pc + z22n - z*math.Sqrt(pc*(1-pc)/N+z22n/(2*N))) / (1 + 2*z22n)
+		lower = (pc + z22n - z*math.Sqrt(pc*(1-pc)/sampleSize+z22n/(2*sampleSize))) / (1 + 2*z22n)
 	}
 	if pc := p + correction; pc < 1 {
-		upper = (pc + z22n + z*math.Sqrt(pc*(1-pc)/N+z22n/(2*N))) / (1 + 2*z22n)
+		upper = (pc + z22n + z*math.Sqrt(pc*(1-pc)/sampleSize+z22n/(2*sampleSize))) / (1 + 2*z22n)
 	}
 	return min(upper, 1) - max(lower, 0)
 }

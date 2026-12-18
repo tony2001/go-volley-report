@@ -36,6 +36,7 @@ func analysisFixture(t *testing.T) *dvw.File {
 }
 
 func TestAnalysisReports(t *testing.T) {
+	t.Parallel()
 	f := analysisFixture(t)
 	s, err := Analyze(f)
 	if err != nil {
@@ -81,6 +82,7 @@ func TestAnalysisReports(t *testing.T) {
 }
 
 func TestAnalyzeSetsDoesNotMutateSource(t *testing.T) {
+	t.Parallel()
 	f := analysisFixture(t)
 	var before, after bytes.Buffer
 	if err := f.Write(&before); err != nil {
@@ -105,6 +107,7 @@ func TestAnalyzeSetsDoesNotMutateSource(t *testing.T) {
 }
 
 func TestAnalyzeSetsScope(t *testing.T) {
+	t.Parallel()
 	sets := []int{2, 1, 2}
 	s, err := AnalyzeSets(analysisFixture(t), sets)
 	if err != nil {
@@ -124,6 +127,7 @@ func TestAnalyzeSetsScope(t *testing.T) {
 }
 
 func TestAnalyzeSetsFiltersParticipation(t *testing.T) {
+	t.Parallel()
 	f := analysisFixture(t)
 	for _, name := range []string{dvw.SectionPlayersHome, dvw.SectionPlayersVisiting} {
 		f.Section(name).Lines = []dvw.Line{
@@ -182,6 +186,7 @@ func TestAnalyzeSetsFiltersParticipation(t *testing.T) {
 }
 
 func TestFilteredPDFScope(t *testing.T) {
+	t.Parallel()
 	tool, err := exec.LookPath("pdftotext")
 	if err != nil {
 		t.Skip("pdftotext is unavailable")
@@ -192,6 +197,7 @@ func TestFilteredPDFScope(t *testing.T) {
 	}
 	for _, report := range []Report{ReportDefault, ReportExtended, ReportRotations, ReportPlayers, ReportCourt, ReportSetter} {
 		t.Run(string(report), func(t *testing.T) {
+			t.Parallel()
 			var output bytes.Buffer
 			if err := WritePDFWithReport(&output, s, report); err != nil {
 				t.Fatal(err)
@@ -211,6 +217,7 @@ func TestFilteredPDFScope(t *testing.T) {
 }
 
 func TestParseCourtPoint(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"", "~", "0000", "10001", "-101", "-1-1", "ab12"} {
 		if parseCourtPoint(value) != nil {
 			t.Fatalf("accepted %q", value)
@@ -235,6 +242,7 @@ func TestParseCourtPoint(t *testing.T) {
 }
 
 func TestCourtChartOrientation(t *testing.T) {
+	t.Parallel()
 	lower := LocatedContact{Start: parseCourtPoint("0100"), End: parseCourtPoint("9901"), Evaluation: "#"}
 	upper := LocatedContact{Start: parseCourtPoint("9901"), End: parseCourtPoint("0100"), Evaluation: "#"}
 	lowerChart, err := courtChart([]LocatedContact{lower})
@@ -259,6 +267,7 @@ func TestCourtChartOrientation(t *testing.T) {
 }
 
 func TestDistributionDoesNotLinkAcrossOpponentContact(t *testing.T) {
+	t.Parallel()
 	f := analysisFixture(t)
 	rows := []dvw.ScoutRecord{{Code: "*03EH+", SetNumber: "1"}, {Code: "a04BH+", SetNumber: "1"}, {Code: "*01AH#", SetNumber: "1"}}
 	if err := f.Section(dvw.SectionScout).SetScoutRecords(rows); err != nil {
@@ -278,8 +287,10 @@ func TestDistributionDoesNotLinkAcrossOpponentContact(t *testing.T) {
 }
 
 func TestDistributionDoesNotLinkAcrossUnsupportedContact(t *testing.T) {
+	t.Parallel()
 	for _, contact := range []string{"a04ZH+", "*04ZH+"} {
 		t.Run(contact, func(t *testing.T) {
+			t.Parallel()
 			f := analysisFixture(t)
 			rows := []dvw.ScoutRecord{
 				{Code: "*03EH+", SetNumber: "1"},
@@ -301,6 +312,7 @@ func TestDistributionDoesNotLinkAcrossUnsupportedContact(t *testing.T) {
 }
 
 func TestAnalysisMissingSetDoesNotResetRallyState(t *testing.T) {
+	t.Parallel()
 	f := analysisFixture(t)
 	rows := []dvw.ScoutRecord{
 		{Code: "*01SQ#", SetNumber: "1", HomeSetterPosition: "1"},
@@ -340,6 +352,7 @@ func TestAnalysisMissingSetDoesNotResetRallyState(t *testing.T) {
 }
 
 func TestSetterPDFShares(t *testing.T) {
+	t.Parallel()
 	tool, err := exec.LookPath("pdftotext")
 	if err != nil {
 		t.Skip("pdftotext is unavailable")
@@ -364,7 +377,7 @@ func TestSetterPDFShares(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{"1": "25%", "2": "75%", "4": "100%", "5": "100%", "7": "100%", "8": "100%", "9": "100%"}
-	for _, line := range strings.Split(string(content), "\n") {
+	for line := range strings.SplitSeq(string(content), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 13 {
 			continue

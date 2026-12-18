@@ -1,8 +1,9 @@
 package volleyreport
 
 import (
+	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,7 +14,7 @@ import (
 // includes all sets. The input file is not changed.
 func AnalyzeSets(file *dvw.File, sets []int) (*Summary, error) {
 	if file == nil {
-		return nil, fmt.Errorf("nil DVW file")
+		return nil, errors.New("nil DVW file")
 	}
 	if len(sets) == 0 {
 		return Analyze(file)
@@ -29,12 +30,12 @@ func AnalyzeSets(file *dvw.File, sets []int) (*Summary, error) {
 	clone.Sections = make([]*dvw.Section, len(file.Sections))
 	for i, section := range file.Sections {
 		copied := *section
-		copied.Lines = append([]dvw.Line(nil), section.Lines...)
+		copied.Lines = slices.Clone(section.Lines)
 		clone.Sections[i] = &copied
 	}
 	scout := clone.Section(dvw.SectionScout)
 	if scout == nil {
-		return nil, fmt.Errorf("missing scouting section")
+		return nil, errors.New("missing scouting section")
 	}
 	records, err := scout.ScoutRecords()
 	if err != nil {
@@ -58,16 +59,18 @@ func AnalyzeSets(file *dvw.File, sets []int) (*Summary, error) {
 		}
 	}
 	for _, name := range []string{dvw.SectionPlayersHome, dvw.SectionPlayersVisiting} {
-		if section := clone.Section(name); section != nil {
-			for i := range section.Lines {
-				cells := strings.Split(section.Lines[i].Text, ";")
-				for set := 1; set <= 5 && set+2 < len(cells); set++ {
-					if !selected[set] {
-						cells[set+2] = ""
-					}
+		section := clone.Section(name)
+		if section == nil {
+			continue
+		}
+		for i := range section.Lines {
+			cells := strings.Split(section.Lines[i].Text, ";")
+			for set := 1; set <= 5 && set+2 < len(cells); set++ {
+				if !selected[set] {
+					cells[set+2] = ""
 				}
-				section.Lines[i].Text = strings.Join(cells, ";")
 			}
+			section.Lines[i].Text = strings.Join(cells, ";")
 		}
 	}
 	result, err := Analyze(&clone)
@@ -77,6 +80,6 @@ func AnalyzeSets(file *dvw.File, sets []int) (*Summary, error) {
 	for set := range selected {
 		result.SelectedSets = append(result.SelectedSets, set)
 	}
-	sort.Ints(result.SelectedSets)
+	slices.Sort(result.SelectedSets)
 	return result, nil
 }

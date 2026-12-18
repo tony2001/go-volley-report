@@ -2,7 +2,7 @@ package volleyreport
 
 import (
 	"cmp"
-	"sort"
+	"slices"
 	"strconv"
 
 	dvw "github.com/tony2001/godvw"
@@ -42,67 +42,29 @@ func readAnalysisDetails(out *Summary, records []dvw.ScoutRecord, codes []dvw.Sc
 		reception, zone, combination          string
 	}
 	groups := map[distributionKey]*Distribution{}
-	rotations := map[[3]int]*RotationPeriod{}
-	var previous *dvw.ScoutCode
+	var previous dvw.ScoutCode
 	receptions := [2]string{}
 	attacked := [2]bool{}
 	currentSet := 0
-	pending := []rallyContact{}
-	lastScore := Score{}
 	flush := func() {
-		previous = nil
+		previous = dvw.ScoutCode{}
 		receptions = [2]string{}
 		attacked = [2]bool{}
-		pending = nil
 	}
 	for i, record := range records {
 		code := codes[i]
 		set, _ := strconv.Atoi(record.SetNumber)
 		if set < 1 {
 			if code.IsContact() {
-				previous = nil
+				previous = dvw.ScoutCode{}
 			}
 			continue
 		}
 		if currentSet != set {
 			flush()
-			lastScore = Score{}
 			currentSet = set
 		}
 		if code.Point {
-			dh, da := code.HomeScore-lastScore.Home, code.VisitingScore-lastScore.Away
-			if (dh == 1 && da == 0) || (dh == 0 && da == 1) {
-				server, positions := rallyServerAndRotations(pending)
-				winner := 0
-				if da == 1 {
-					winner = 1
-				}
-				for team := range out.Teams {
-					key := [3]int{team, set, positions[team]}
-					p := rotations[key]
-					if p == nil {
-						p = &RotationPeriod{Team: team, Set: set, Position: positions[team]}
-						rotations[key] = p
-					}
-					if winner == team {
-						p.Stats.PointsFor++
-					} else {
-						p.Stats.PointsAgainst++
-					}
-					if server == team {
-						p.Stats.ServeRallies++
-						if winner == team {
-							p.Stats.Breakpoints++
-						}
-					} else if server >= 0 {
-						p.Stats.ReceiveRallies++
-						if winner == team {
-							p.Stats.Sideouts++
-						}
-					}
-				}
-			}
-			lastScore = Score{Set: set, Home: code.HomeScore, Away: code.VisitingScore}
 			flush()
 			continue
 		}
@@ -110,7 +72,7 @@ func readAnalysisDetails(out *Summary, records []dvw.ScoutRecord, codes []dvw.Sc
 			continue
 		}
 		if !code.HasKnownSkill() {
-			previous = nil
+			previous = dvw.ScoutCode{}
 			continue
 		}
 		if code.IsSkill(dvw.ScoutSkillServe) {
@@ -121,7 +83,6 @@ func readAnalysisDetails(out *Summary, records []dvw.ScoutRecord, codes []dvw.Sc
 			continue
 		}
 		positions := [2]int{validPosition(record.HomeSetterPosition), validPosition(record.VisitingSetterPosition)}
-		pending = append(pending, rallyContact{code: code, rotation: positions[team], rotations: positions})
 		if code.IsSkill(dvw.ScoutSkillServe) || code.IsSkill(dvw.ScoutSkillAttack) {
 			out.Locations = append(out.Locations, LocatedContact{
 				Team: team, Set: set, Player: code.PlayerNumber, Skill: code.SkillCode, Evaluation: code.EvaluationCode,
@@ -134,7 +95,7 @@ func readAnalysisDetails(out *Summary, records []dvw.ScoutRecord, codes []dvw.Sc
 		}
 		if code.IsSkill(dvw.ScoutSkillAttack) {
 			setter := 0
-			if previous != nil && previous.Team == code.Team && previous.IsSkill(dvw.ScoutSkillSet) {
+			if previous.Team == code.Team && previous.IsSkill(dvw.ScoutSkillSet) {
 				setter = previous.PlayerNumber
 			}
 			reception := ""
@@ -145,8 +106,10 @@ func readAnalysisDetails(out *Summary, records []dvw.ScoutRecord, codes []dvw.Sc
 			key := distributionKey{team, set, setter, positions[team], code.PlayerNumber, reception, knownCode(code.StartZone), knownCode(code.AttackCode)}
 			g := groups[key]
 			if g == nil {
-				g = &Distribution{Team: team, Set: set, Setter: setter, Rotation: positions[team], Attacker: code.PlayerNumber,
-					Reception: reception, Zone: key.zone, Combination: key.combination}
+				g = &Distribution{
+					Team: team, Set: set, Setter: setter, Rotation: positions[team], Attacker: code.PlayerNumber,
+					Reception: reception, Zone: key.zone, Combination: key.combination,
+				}
 				groups[key] = g
 			}
 			g.Attempts++
@@ -157,16 +120,16 @@ func readAnalysisDetails(out *Summary, records []dvw.ScoutRecord, codes []dvw.Sc
 				g.Errors++
 			case "/":
 				g.Blocked++
+			default:
+				// Other evaluations count as neutral attempts.
 			}
 		}
-		copy := code
-		previous = &copy
+		previous = code
 	}
 	for _, g := range groups {
 		out.Distribution = append(out.Distribution, *g)
 	}
-	sort.Slice(out.Distribution, func(i, j int) bool {
-		a, b := out.Distribution[i], out.Distribution[j]
+	slices.SortFunc(out.Distribution, func(a, b Distribution) int {
 		return cmp.Or(
 			cmp.Compare(a.Team, b.Team),
 			cmp.Compare(a.Set, b.Set),
@@ -176,20 +139,7 @@ func readAnalysisDetails(out *Summary, records []dvw.ScoutRecord, codes []dvw.Sc
 			cmp.Compare(a.Reception, b.Reception),
 			cmp.Compare(a.Zone, b.Zone),
 			cmp.Compare(a.Combination, b.Combination),
-		) < 0
-	})
-	for _, p := range rotations {
-		out.RotationPeriods = append(out.RotationPeriods, *p)
-	}
-	sort.Slice(out.RotationPeriods, func(i, j int) bool {
-		a, b := out.RotationPeriods[i], out.RotationPeriods[j]
-		if a.Team != b.Team {
-			return a.Team < b.Team
-		}
-		if a.Set != b.Set {
-			return a.Set < b.Set
-		}
-		return a.Position < b.Position
+		)
 	})
 }
 

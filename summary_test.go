@@ -12,7 +12,7 @@ func TestAnalyze(t *testing.T) {
 	t.Parallel()
 	f := dvw.NewFile()
 	f.Section(dvw.SectionTeams).Lines = []dvw.Line{{Text: "1;Home;"}, {Text: "2;Away;"}}
-	records := []dvw.ScoutRecord{}
+	records := make([]dvw.ScoutRecord, 0, 15)
 	for _, code := range []string{"*01SQ#", "*01AH#", "*01AH=", "*01AH/", "*01AH+", "*01RH#", "*01RH+", "*01RH=", "*01BH#", "*01DH+", "*01EH=", "*01FH+", "a02SQ=", "*$$SQ#", "*p01:00"} {
 		records = append(records, dvw.ScoutRecord{Code: code, SetNumber: "1"})
 	}
@@ -42,8 +42,9 @@ func TestAnalyze(t *testing.T) {
 	if p.Sets[1] == nil || p.Sets[1].Dig.Total != 1 || p.Sets[1].Attack.Total != p.Attack.Total {
 		t.Fatalf("set split: %+v", p.Sets[1])
 	}
-	if p.Rallies.ServeRallies != 1 || p.Rallies.Breakpoints != 1 ||
-		p.Sets[1].Rallies.Breakpoints != 1 || p.Rotations[0].Breakpoints != 1 {
+	// The final serve is by an unknown player, so earlier contacts cannot
+	// attribute this rally to player 1.
+	if p.Rallies != (RallyStats{}) || p.Sets[1].Rallies != (RallyStats{}) || p.Rotations[0] != (RallyStats{}) {
 		t.Fatalf("player rally attribution: %+v", p.Rallies)
 	}
 	if summary.Teams[0].Total.Serve.Winners != 2 || p.Serve.Winners != 1 {
@@ -156,11 +157,23 @@ func TestSetChartWidthRatios(t *testing.T) {
 	summary := &Summary{
 		Sets: []SetInfo{{Number: 1}, {Number: 2}, {Number: 3}, {Number: 4}, {Number: 5}},
 		Scores: []Score{
-			{Set: 1}, {Set: 1}, {Set: 1}, {Set: 1},
-			{Set: 2}, {Set: 2}, {Set: 2},
-			{Set: 3}, {Set: 3}, {Set: 3}, {Set: 3},
-			{Set: 4}, {Set: 4}, {Set: 4}, {Set: 4},
-			{Set: 5}, {Set: 5},
+			{Set: 1},
+			{Set: 1},
+			{Set: 1},
+			{Set: 1},
+			{Set: 2},
+			{Set: 2},
+			{Set: 2},
+			{Set: 3},
+			{Set: 3},
+			{Set: 3},
+			{Set: 3},
+			{Set: 4},
+			{Set: 4},
+			{Set: 4},
+			{Set: 4},
+			{Set: 5},
+			{Set: 5},
 		},
 	}
 
@@ -182,6 +195,7 @@ func TestAnalyzeUnsupportedSkillAndEvaluation(t *testing.T) {
 		{"unknown skill", "*01ZH#"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := dvw.NewFile()
 			f.Section(dvw.SectionTeams).Lines = []dvw.Line{{Text: "1;Home;"}, {Text: "2;Away;"}}
 			if err := f.Section(dvw.SectionScout).SetScoutRecords([]dvw.ScoutRecord{{Code: tc.code}}); err != nil {

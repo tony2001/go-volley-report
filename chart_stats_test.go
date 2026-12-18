@@ -35,6 +35,7 @@ func TestPerformanceColor(t *testing.T) {
 		{"invalid counts", 5, 4, 0, 0.4, 0.6, neutral},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if got := performanceColor(tc.n, tc.total, tc.side, tc.low, tc.high); got != tc.want {
 				t.Fatalf("got %v; want %v", got, tc.want)
 			}
@@ -58,6 +59,7 @@ func TestProportionIntervalWidth(t *testing.T) {
 		{"zero of twenty", 0, 20, 0.200453345013487},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if got := proportionIntervalWidth(tc.n, tc.total); math.Abs(got-tc.want) > 1e-12 {
 				t.Fatalf("got %.15f; want %.15f", got, tc.want)
 			}
@@ -66,6 +68,7 @@ func TestProportionIntervalWidth(t *testing.T) {
 }
 
 func TestPlaceChartMarksPriorityAndSeparation(t *testing.T) {
+	t.Parallel()
 	marks := []chartMark{
 		{point: image.Pt(200, 200), team: 0, kind: "block"},
 		{point: image.Pt(200, 200), team: 0, kind: "error"},
@@ -78,7 +81,7 @@ func TestPlaceChartMarksPriorityAndSeparation(t *testing.T) {
 		if mark.kind != wantOrder[i] {
 			t.Fatalf("mark %d kind = %q; want %q", i, mark.kind, wantOrder[i])
 		}
-		for j := 0; j < i; j++ {
+		for j := range i {
 			if chartMarkCollision(mark.point.X, mark.point.Y, placed[:i]) {
 				t.Fatalf("marks %q and %q overlap", mark.kind, placed[j].kind)
 			}

@@ -1,8 +1,9 @@
 package volleyreport
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,6 +26,7 @@ type Timeout struct {
 // TeamPeriod holds skill and rally statistics for a set or rotation.
 type TeamPeriod struct {
 	Player
+
 	PointsFor, PointsAgainst                            int
 	ServeRallies, Breakpoints, ReceiveRallies, Sideouts int
 	ReceptionRallies, ReceptionWins                     int
@@ -140,7 +142,7 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, codes [
 		if code.Point {
 			pointCount++
 			dh, da := code.HomeScore-previous.Home, code.VisitingScore-previous.Away
-			previous = Score{set, code.HomeScore, code.VisitingScore}
+			previous = Score{Home: code.HomeScore, Away: code.VisitingScore}
 			// Rally metrics require exactly one new point, not a score correction.
 			if dh+da == 1 && dh >= 0 && da >= 0 {
 				winner := 0
@@ -150,12 +152,15 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, codes [
 				completeRally(out, pending, set, winner, period)
 				for _, contact := range pending {
 					kind := ""
-					if contact.code.IsAce() {
+					switch {
+					case contact.code.IsAce():
 						kind = "ace"
-					} else if contact.code.IsWinningBlock() {
+					case contact.code.IsWinningBlock():
 						kind = "block"
-					} else if contact.code.IsChartError() {
+					case contact.code.IsChartError():
 						kind = "error"
+					default:
+						// Other contacts do not create chart events.
 					}
 					if kind != "" {
 						team := 0
@@ -180,14 +185,8 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, codes [
 		if code.IsTeam(dvw.ScoutTeamVisiting) {
 			team = 1
 		}
-		rotationText := record.HomeSetterPosition
-		if team == 1 {
-			rotationText = record.VisitingSetterPosition
-		}
-		rotation, _ := strconv.Atoi(rotationText)
-		if rotation < 1 || rotation > 6 {
-			rotation = 0
-		}
+		rotations := [2]int{validPosition(record.HomeSetterPosition), validPosition(record.VisitingSetterPosition)}
+		rotation := rotations[team]
 		countContact(&period(team, set).Player, code)
 		if !code.UnknownPlayer {
 			if player := findPlayer(out, team, code.PlayerNumber); player != nil {
@@ -197,18 +196,13 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, codes [
 		if rotation > 0 {
 			countContact(&out.Teams[team].Rotations[rotation].Player, code)
 		}
-		if code.IsSkill(dvw.ScoutSkillServe) && setInfo[set].FirstServe < 0 {
-			setInfo[set].FirstServe = team
+		if code.IsSkill(dvw.ScoutSkillServe) {
+			if setInfo[set].FirstServe < 0 {
+				setInfo[set].FirstServe = team
+			}
+			pending = nil
 		}
-		homeRotation, _ := strconv.Atoi(record.HomeSetterPosition)
-		awayRotation, _ := strconv.Atoi(record.VisitingSetterPosition)
-		if homeRotation < 1 || homeRotation > 6 {
-			homeRotation = 0
-		}
-		if awayRotation < 1 || awayRotation > 6 {
-			awayRotation = 0
-		}
-		pending = append(pending, rallyContact{code: code, rotation: rotation, rotations: [2]int{homeRotation, awayRotation}})
+		pending = append(pending, rallyContact{code: code, rotation: rotation, rotations: rotations})
 	}
 	for _, score := range out.Scores {
 		if info := setInfo[score.Set]; info != nil {
@@ -218,7 +212,14 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, codes [
 	for _, info := range setInfo {
 		out.Sets = append(out.Sets, *info)
 	}
-	sort.Slice(out.Sets, func(i, j int) bool { return out.Sets[i].Number < out.Sets[j].Number })
+	slices.SortFunc(out.Sets, func(a, b SetInfo) int { return cmp.Compare(a.Number, b.Number) })
+	slices.SortFunc(out.RotationPeriods, func(a, b RotationPeriod) int {
+		return cmp.Or(
+			cmp.Compare(a.Team, b.Team),
+			cmp.Compare(a.Set, b.Set),
+			cmp.Compare(a.Position, b.Position),
+		)
+	})
 	return nil
 }
 
@@ -280,10 +281,8 @@ func readSubstitution(out *Summary, code dvw.ScoutCode, set int) {
 			return
 		}
 		p.Starting[set] = "*"
-		for _, n := range p.SubstitutedFor[set] {
-			if n == playerOut {
-				return
-			}
+		if slices.Contains(p.SubstitutedFor[set], playerOut) {
+			return
 		}
 		p.SubstitutedFor[set] = append(p.SubstitutedFor[set], playerOut)
 		return
@@ -378,7 +377,11 @@ func addRallyResults(out *Summary, contacts []rallyContact, set, winner, server 
 				errors++
 			}
 		}
-		for _, p := range []*TeamPeriod{period(team, set), &out.Teams[team].Rotations[rotations[team]]} {
+		for _, p := range []*TeamPeriod{
+			period(team, set),
+			&out.Teams[team].Rotations[rotations[team]],
+			rotationPeriod(out, team, set, rotations[team]),
+		} {
 			p.ChartErrors += errors
 			p.ErrorOpportunities += opportunities
 			if winner == team {
@@ -400,6 +403,17 @@ func addRallyResults(out *Summary, contacts []rallyContact, set, winner, server 
 			}
 		}
 	}
+}
+
+func rotationPeriod(out *Summary, team, set, position int) *TeamPeriod {
+	for i := range out.RotationPeriods {
+		p := &out.RotationPeriods[i]
+		if p.Team == team && p.Set == set && p.Position == position {
+			return &p.Stats
+		}
+	}
+	out.RotationPeriods = append(out.RotationPeriods, RotationPeriod{Team: team, Set: set, Position: position})
+	return &out.RotationPeriods[len(out.RotationPeriods)-1].Stats
 }
 
 func recordPlayerRally(player *Player, set, rotation int, serving, won bool) {
@@ -453,6 +467,8 @@ func addReceptionAndAttackStats(out *Summary, contacts []rallyContact, set, winn
 				phase = 0
 			case reception[team].IsTransitionReception():
 				phase = 1
+			default:
+				// Other receptions retain the transition phase.
 			}
 		}
 		firstAttack[team] = true

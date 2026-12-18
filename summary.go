@@ -1,8 +1,10 @@
 package volleyreport
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -84,7 +86,7 @@ type Summary struct {
 // are rejected; diagnostics about optional fields are retained as warnings.
 func Analyze(f *dvw.File) (*Summary, error) {
 	if f == nil {
-		return nil, fmt.Errorf("nil DVW file")
+		return nil, errors.New("nil DVW file")
 	}
 	meta, err := f.MatchMetadata()
 	if err != nil {
@@ -93,7 +95,7 @@ func Analyze(f *dvw.File) (*Summary, error) {
 	out := &Summary{Metadata: meta}
 	teams := f.Section(dvw.SectionTeams)
 	if teams == nil || len(teams.Lines) < 2 {
-		return nil, fmt.Errorf("missing two team rows")
+		return nil, errors.New("missing two team rows")
 	}
 	rosters := [2]map[int]int{{}, {}}
 	for i, section := range []string{dvw.SectionPlayersHome, dvw.SectionPlayersVisiting} {
@@ -149,7 +151,7 @@ func Analyze(f *dvw.File) (*Summary, error) {
 	}
 	scout := f.Section(dvw.SectionScout)
 	if scout == nil {
-		return nil, fmt.Errorf("missing scouting section")
+		return nil, errors.New("missing scouting section")
 	}
 	records, err := scout.ScoutRecords()
 	if err != nil {
@@ -215,7 +217,7 @@ func Analyze(f *dvw.File) (*Summary, error) {
 		countContact(&out.Teams[i].Players[index], code)
 	}
 	for i := range out.Teams {
-		sort.Slice(out.Teams[i].Players, func(a, b int) bool { return out.Teams[i].Players[a].Number < out.Teams[i].Players[b].Number })
+		slices.SortFunc(out.Teams[i].Players, func(a, b Player) int { return cmp.Compare(a.Number, b.Number) })
 	}
 	if len(out.Scores) == 0 {
 		out.Warnings = append(out.Warnings, "No point records: set scores and score progression unavailable")

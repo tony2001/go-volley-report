@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"strconv"
 
 	pdfimage "github.com/johnfercher/maroto/v2/pkg/components/image"
 	"github.com/johnfercher/maroto/v2/pkg/components/page"
@@ -30,7 +31,7 @@ type playerSkill struct {
 }
 
 func addPlayerPages(m core.Maroto, summary *Summary) error {
-	for _, team := range summary.Teams {
+	for _, team := range &summary.Teams {
 		for _, player := range team.Players {
 			rows, err := playerPageRows(team.Name, player, summary.Sets)
 			if err != nil {
@@ -55,30 +56,31 @@ func playerDetailRows(player Player, sets []SetInfo) []core.Row {
 			percent(player.Reception.Positive, player.Reception.Total), percent(player.Reception.Perfect, player.Reception.Total),
 			percent(player.Attack.Winners, player.Attack.Total), percent(player.Attack.Errors, player.Attack.Total),
 			percent(player.Block.Winners, player.Block.Total), percent(player.Block.Errors, player.Block.Total),
-		}, shadePlain, 6, 8, fontstyle.Normal), row.New(2))
-
-	rows = append(rows, tableRow([]int{1000}, []string{"Dig, set, and freeball"}, shadeHeader, 5, 8, fontstyle.Normal))
+		}, shadePlain, 6, 8, fontstyle.Normal), row.New(2),
+		tableRow([]int{1000}, []string{"Dig, set, and freeball"}, shadeHeader, 5, 8, fontstyle.Normal))
 	extraWidths := []int{250, 150, 150, 150, 150, 150}
 	rows = append(rows, tableRow(extraWidths, []string{"Skill", "Contacts", "Positive", "Errors", "Positive%", "Error%"}, shadeHeader, 5, 7, fontstyle.Normal))
 	for i, skill := range []playerSkill{{"Dig", player.Dig}, {"Set", player.Set}, {"Freeball", player.Freeball}} {
 		s := skill.stats
-		rows = append(rows, tableRow(extraWidths, []string{skill.name, fmt.Sprint(s.Total), fmt.Sprint(s.Positive), fmt.Sprint(s.Errors), percent(s.Positive, s.Total), percent(s.Errors, s.Total)}, alternatingShade(i+1), 5, 7, fontstyle.Normal))
+		rows = append(rows, tableRow(extraWidths, []string{skill.name, strconv.Itoa(s.Total), strconv.Itoa(s.Positive), strconv.Itoa(s.Errors), percent(s.Positive, s.Total), percent(s.Errors, s.Total)}, alternatingShade(i+1), 5, 7, fontstyle.Normal))
 	}
 	rows = append(rows, row.New(2), tableRow([]int{1000}, []string{"Skills by set: contacts, wins or positive evaluations, errors"}, shadeHeader, 5, 8, fontstyle.Normal))
 	coreWidths := []int{70, 78, 78, 78, 78, 78, 78, 78, 78, 78, 78, 75, 75}
-	rows = append(rows, tableRow([]int{70, 234, 234, 234, 228}, []string{"Set", "Serve", "Reception", "Attack", "Block"}, shadeHeader, 5, 7, fontstyle.Normal))
-	rows = append(rows, tableRow(coreWidths, []string{"", "Tot", "Ace", "Err", "Tot", "Pos", "Err", "Tot", "Kill", "Err", "Tot", "Kill", "Err"}, shadeHeader, 5, 6.8, fontstyle.Normal))
+	rows = append(rows, tableRow([]int{70, 234, 234, 234, 228}, []string{"Set", "Serve", "Reception", "Attack", "Block"}, shadeHeader, 5, 7, fontstyle.Normal),
+		tableRow(coreWidths, []string{"", "Tot", "Ace", "Err", "Tot", "Pos", "Err", "Tot", "Kill", "Err", "Tot", "Kill", "Err"}, shadeHeader, 5, 6.8, fontstyle.Normal))
 	for i, set := range sets {
 		p := playerPeriod(player, set.Number)
-		values := []string{fmt.Sprint(set.Number)}
+		values := []string{strconv.Itoa(set.Number)}
 		for _, group := range []struct {
 			stats  SkillStats
 			middle int
 		}{
-			{p.Serve, p.Serve.Winners}, {p.Reception, p.Reception.Positive},
-			{p.Attack, p.Attack.Winners}, {p.Block, p.Block.Winners},
+			{p.Serve, p.Serve.Winners},
+			{p.Reception, p.Reception.Positive},
+			{p.Attack, p.Attack.Winners},
+			{p.Block, p.Block.Winners},
 		} {
-			values = append(values, fmt.Sprint(group.stats.Total), fmt.Sprint(group.middle), fmt.Sprint(group.stats.Errors))
+			values = append(values, strconv.Itoa(group.stats.Total), strconv.Itoa(group.middle), strconv.Itoa(group.stats.Errors))
 		}
 		rows = append(rows, tableRow(coreWidths, values, alternatingShade(i+1), 5, 7, fontstyle.Normal))
 	}
@@ -87,9 +89,9 @@ func playerDetailRows(player Player, sets []SetInfo) []core.Row {
 	rows = append(rows, tableRow(otherWidths, []string{"Set", "Dig", "Pos", "Err", "Set", "Pos", "Err", "Free", "Pos", "Err"}, shadeHeader, 5, 7, fontstyle.Normal))
 	for i, set := range sets {
 		p := playerPeriod(player, set.Number)
-		values := []string{fmt.Sprint(set.Number)}
+		values := []string{strconv.Itoa(set.Number)}
 		for _, s := range []SkillStats{p.Dig, p.Set, p.Freeball} {
-			values = append(values, fmt.Sprint(s.Total), fmt.Sprint(s.Positive), fmt.Sprint(s.Errors))
+			values = append(values, strconv.Itoa(s.Total), strconv.Itoa(s.Positive), strconv.Itoa(s.Errors))
 		}
 		rows = append(rows, tableRow(otherWidths, values, alternatingShade(i+1), 5, 7, fontstyle.Normal))
 	}
@@ -98,10 +100,10 @@ func playerDetailRows(player Player, sets []SetInfo) []core.Row {
 	rows = append(rows, tableRow(rallyWidths, []string{"Set", "Served", "BP won", "BP%", "Received", "Rallies won", "Won%"}, shadeHeader, 5, 7, fontstyle.Normal))
 	for i, set := range sets {
 		p := playerPeriod(player, set.Number)
-		rows = append(rows, rallyTableRow(rallyWidths, fmt.Sprint(set.Number), p.Rallies, alternatingShade(i+1)))
+		rows = append(rows, rallyTableRow(rallyWidths, strconv.Itoa(set.Number), p.Rallies, alternatingShade(i+1)))
 	}
-	rows = append(rows, rallyTableRow(rallyWidths, "Total", player.Rallies, shadeHeader), row.New(2))
-	rows = append(rows, tableRow([]int{1000}, []string{"Rallies by team setter position"}, shadeHeader, 5, 8, fontstyle.Normal))
+	rows = append(rows, rallyTableRow(rallyWidths, "Total", player.Rallies, shadeHeader), row.New(2),
+		tableRow([]int{1000}, []string{"Rallies by team setter position"}, shadeHeader, 5, 8, fontstyle.Normal))
 	positionWidths := []int{333, 333, 334}
 	for first := 1; first <= 6; first += 3 {
 		values := make([]string, 3)
@@ -127,13 +129,15 @@ func playerPeriod(player Player, set int) PlayerPeriod {
 }
 
 func rallyTableRow(widths []int, label string, stats RallyStats, shade rowShade) core.Row {
-	return tableRow(widths, []string{label, fmt.Sprint(stats.ServeRallies), fmt.Sprint(stats.Breakpoints), percent(stats.Breakpoints, stats.ServeRallies), fmt.Sprint(stats.ReceptionRallies), fmt.Sprint(stats.ReceptionWins), percent(stats.ReceptionWins, stats.ReceptionRallies)}, shade, 5, 7, fontstyle.Normal)
+	return tableRow(widths, []string{label, strconv.Itoa(stats.ServeRallies), strconv.Itoa(stats.Breakpoints), percent(stats.Breakpoints, stats.ServeRallies), strconv.Itoa(stats.ReceptionRallies), strconv.Itoa(stats.ReceptionWins), percent(stats.ReceptionWins, stats.ReceptionRallies)}, shade, 5, 7, fontstyle.Normal)
 }
 
 func playerPageRows(teamName string, player Player, sets []SetInfo) ([]core.Row, error) {
 	skills := []playerSkill{
-		{"Serve", player.Serve}, {"Reception", player.Reception},
-		{"Attack", player.Attack}, {"Block", player.Block},
+		{"Serve", player.Serve},
+		{"Reception", player.Reception},
+		{"Attack", player.Attack},
+		{"Block", player.Block},
 	}
 	rows := []core.Row{
 		tableRow([]int{1000}, []string{fmt.Sprintf("%s  |  #%d %s", teamName, player.Number, player.Name)}, shadeHeader, 7, 10, fontstyle.Bold),
@@ -150,8 +154,10 @@ func playerPageRows(teamName string, player Player, sets []SetInfo) ([]core.Row,
 	for i, skill := range skills {
 		s := skill.stats
 		efficiency, efficiencyPercent := skillEfficiency(skill)
-		values := []string{skill.name, fmt.Sprint(s.Total), fmt.Sprint(s.Winners), fmt.Sprint(s.Errors),
-			fmt.Sprint(s.Blocked), fmt.Sprint(s.Positive), fmt.Sprint(s.Perfect), efficiency, efficiencyPercent}
+		values := []string{
+			skill.name, strconv.Itoa(s.Total), strconv.Itoa(s.Winners), strconv.Itoa(s.Errors),
+			strconv.Itoa(s.Blocked), strconv.Itoa(s.Positive), strconv.Itoa(s.Perfect), efficiency, efficiencyPercent,
+		}
 		rows = append(rows, tableRow(widths, values, alternatingShade(i+1), 6, 7.5, fontstyle.Normal))
 	}
 	rows = append(rows, row.New(3), tableRow([]int{1000}, []string{"Skill outcomes"}, shadeHeader, 5, 8, fontstyle.Normal))
@@ -174,14 +180,14 @@ func playerPageRows(teamName string, player Player, sets []SetInfo) ([]core.Row,
 	return rows, nil
 }
 
-func skillEfficiency(skill playerSkill) (string, string) {
+func skillEfficiency(skill playerSkill) (efficiency, rate string) {
 	s := skill.stats
 	switch skill.name {
 	case "Attack":
 		net := attackEfficiency(s)
-		return fmt.Sprint(net), percent(net, s.Total)
+		return strconv.Itoa(net), percent(net, s.Total)
 	case "Serve", "Reception", "Block":
-		return fmt.Sprint(s.Efficiency), percent(s.Efficiency, s.Total)
+		return strconv.Itoa(s.Efficiency), percent(s.Efficiency, s.Total)
 	default:
 		return "-", "-"
 	}
@@ -243,8 +249,8 @@ func drawPie(parts []piePart) ([]byte, error) {
 	for _, part := range parts {
 		total += part.count
 	}
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
+	for y := range size {
+		for x := range size {
 			dx, dy := x-center, y-center
 			if dx*dx+dy*dy > radius*radius {
 				img.SetRGBA(x, y, color.RGBA{255, 255, 255, 255})

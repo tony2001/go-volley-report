@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -22,7 +23,7 @@ func run() error {
 	encoding := flag.String("encoding", "utf-8", "input encoding: utf-8, windows-1250, windows-1252, iso-8859-1")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		return fmt.Errorf("usage: volley-report [-report default|extended|rotations|players|court|setter] [-o report.pdf] [-encoding utf-8] match.dvw")
+		return errors.New("usage: volley-report [-report default|extended|rotations|players|court|setter] [-o report.pdf] [-encoding utf-8] match.dvw")
 	}
 	data, err := os.ReadFile(flag.Arg(0))
 	if err != nil {
@@ -40,5 +41,5 @@ func run() error {
 	for _, warning := range summary.Warnings {
 		fmt.Fprintln(os.Stderr, warning)
 	}
-	return os.WriteFile(*output, buffer.Bytes(), 0644)
+	return os.WriteFile(*output, buffer.Bytes(), 0o600)
 }

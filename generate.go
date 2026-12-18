@@ -1,6 +1,7 @@
 package volleyreport
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"unicode/utf8"
@@ -8,9 +9,6 @@ import (
 	dvw "github.com/tony2001/godvw"
 	"golang.org/x/text/encoding/charmap"
 )
-
-// InputEncoding selects the character encoding of the DVW text.
-type InputEncoding string
 
 const (
 	// EncodingUTF8 decodes UTF-8 DVW text.
@@ -23,8 +21,10 @@ const (
 	EncodingISO88591 InputEncoding = "iso-8859-1"
 )
 
-// Options controls the text encoding used to read the DVW input.
-// An empty Encoding selects EncodingUTF8.
+// InputEncoding selects the character encoding of the DVW text.
+type InputEncoding string
+
+// Options controls input decoding, set selection, and the PDF layout.
 type Options struct {
 	// Sets limits the report to these set numbers. Empty includes all sets.
 	Sets []int
@@ -39,10 +39,10 @@ type Options struct {
 // The output writer is not touched unless input decoding and analysis succeed.
 func GeneratePDF(input io.Reader, output io.Writer, options Options) (*Summary, error) {
 	if input == nil {
-		return nil, fmt.Errorf("nil DVW input")
+		return nil, errors.New("nil DVW input")
 	}
 	if output == nil {
-		return nil, fmt.Errorf("nil PDF output")
+		return nil, errors.New("nil PDF output")
 	}
 	encoding := options.Encoding
 	if encoding == "" {
@@ -75,7 +75,7 @@ func decodeInput(data []byte, encoding InputEncoding) ([]byte, error) {
 	switch encoding {
 	case EncodingUTF8:
 		if !utf8.Valid(data) {
-			return nil, fmt.Errorf("input is not UTF-8; select a legacy DVW encoding")
+			return nil, errors.New("input is not UTF-8; select a legacy DVW encoding")
 		}
 		return data, nil
 	default:

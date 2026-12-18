@@ -2,6 +2,7 @@ package volleyreport
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -9,7 +10,8 @@ import (
 	"image/png"
 	"io"
 	"math"
-	"sort"
+	"slices"
+	"strconv"
 
 	"github.com/johnfercher/maroto/v2"
 	pdfimage "github.com/johnfercher/maroto/v2/pkg/components/image"
@@ -26,7 +28,7 @@ import (
 
 func writeAnalysisPDF(w io.Writer, summary *Summary, report Report) error {
 	if summary == nil {
-		return fmt.Errorf("nil summary")
+		return errors.New("nil summary")
 	}
 	fonts, err := fontrepository.New().
 		AddUTF8FontFromBytes("report", fontstyle.Normal, reportFont).
@@ -57,6 +59,8 @@ func writeAnalysisPDF(w io.Writer, summary *Summary, report Report) error {
 		}
 	case ReportSetter:
 		addDistributionRows(m, summary)
+	default:
+		return fmt.Errorf("unsupported report %q", report)
 	}
 	if len(summary.Warnings) > 0 {
 		m.AddRows(row.New(3), text.NewAutoRow("Data notes", props.Text{Style: fontstyle.Bold}))
@@ -102,9 +106,11 @@ func addRotationRows(m core.Maroto, s *Summary) {
 			}
 			found = true
 			v := p.Stats
-			m.AddRows(tableRow(widths, []string{fmt.Sprint(p.Set), numberOrUnknown(p.Position), fmt.Sprint(v.PointsFor), fmt.Sprint(v.PointsAgainst),
+			m.AddRows(tableRow(widths, []string{
+				strconv.Itoa(p.Set), numberOrUnknown(p.Position), strconv.Itoa(v.PointsFor), strconv.Itoa(v.PointsAgainst),
 				fmt.Sprintf("%d/%d", v.Sideouts, v.ReceiveRallies), percent(v.Sideouts, v.ReceiveRallies),
-				fmt.Sprintf("%d/%d", v.Breakpoints, v.ServeRallies), percent(v.Breakpoints, v.ServeRallies)}, alternatingShade(i), 7, 8, fontstyle.Normal))
+				fmt.Sprintf("%d/%d", v.Breakpoints, v.ServeRallies), percent(v.Breakpoints, v.ServeRallies),
+			}, alternatingShade(i), 7, 8, fontstyle.Normal))
 		}
 		if !found {
 			m.AddRows(text.NewAutoRow("No completed rally data."))
@@ -117,7 +123,7 @@ func numberOrUnknown(value int) string {
 	if value == 0 {
 		return "?"
 	}
-	return fmt.Sprint(value)
+	return strconv.Itoa(value)
 }
 
 func addDistributionRows(m core.Maroto, s *Summary) {
@@ -155,9 +161,11 @@ func addDistributionRows(m core.Maroto, s *Summary) {
 			if combo == "" {
 				combo = "?"
 			}
-			m.AddRows(tableRow(widths, []string{fmt.Sprint(g.Set), numberOrUnknown(g.Setter), numberOrUnknown(g.Rotation), reception, numberOrUnknown(g.Attacker), zone, combo,
-				fmt.Sprint(g.Attempts), percent(g.Attempts, total), fmt.Sprint(g.Kills), percent(g.Kills, g.Attempts),
-				fmt.Sprintf("%d/%d", g.Errors, g.Blocked), percent(g.Kills-g.Errors-g.Blocked, g.Attempts)}, alternatingShade(i), 7, 7, fontstyle.Normal))
+			m.AddRows(tableRow(widths, []string{
+				strconv.Itoa(g.Set), numberOrUnknown(g.Setter), numberOrUnknown(g.Rotation), reception, numberOrUnknown(g.Attacker), zone, combo,
+				strconv.Itoa(g.Attempts), percent(g.Attempts, total), strconv.Itoa(g.Kills), percent(g.Kills, g.Attempts),
+				fmt.Sprintf("%d/%d", g.Errors, g.Blocked), percent(g.Kills-g.Errors-g.Blocked, g.Attempts),
+			}, alternatingShade(i), 7, 7, fontstyle.Normal))
 		}
 		if !found {
 			m.AddRows(text.NewAutoRow("No attack contacts."))
@@ -209,9 +217,9 @@ func addCourtPages(m core.Maroto, s *Summary) error {
 			for key := range zones {
 				keys = append(keys, key)
 			}
-			sort.Strings(keys)
+			slices.Sort(keys)
 			for i, key := range keys {
-				rows = append(rows, tableRow([]int{500, 500}, []string{key, fmt.Sprint(zones[key])}, alternatingShade(i), 6, 9, fontstyle.Normal))
+				rows = append(rows, tableRow([]int{500, 500}, []string{key, strconv.Itoa(zones[key])}, alternatingShade(i), 6, 9, fontstyle.Normal))
 			}
 			rows = append(reportScopeRows(s), rows...)
 			m.AddPages(page.New().Add(rows...))
@@ -247,13 +255,16 @@ func courtChart(contacts []LocatedContact) ([]byte, error) {
 		sx, sy := 25+int(start.X/99*270), 20+int((99-start.Y)/99*540)
 		ex, ey := 25+int(end.X/99*270), 20+int((99-end.Y)/99*540)
 		shade := color.RGBA{50, 105, 170, 255}
-		if c.Evaluation == "#" {
+		switch c.Evaluation {
+		case "#":
 			shade = color.RGBA{25, 140, 80, 255}
-		} else if c.Evaluation == "=" {
+		case "=":
 			shade = color.RGBA{195, 50, 50, 255}
+		default:
+			// Other evaluations retain the neutral color.
 		}
 		line(sx, sy, ex, ey, shade)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			angle := float64(i) * math.Pi / 12
 			img.Set(sx+int(3*math.Cos(angle)), sy+int(3*math.Sin(angle)), shade)
 		}

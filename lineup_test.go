@@ -22,6 +22,7 @@ func TestPlayerBadge(t *testing.T) {
 		{name: "libero", player: Player{Starting: [6]string{"*"}, Libero: true}, label: "L", style: lineupLibero},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			badge := playerBadge(tc.player, 1)
 			if badge == nil || badge.label != tc.label || badge.style != tc.style {
 				t.Fatalf("badge = %+v", badge)

@@ -2,12 +2,14 @@ package volleyreport
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
-	"sort"
+	"slices"
+	"strconv"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
@@ -65,7 +67,7 @@ func scoreChartWithWidth(s *Summary, widthRatio float64) ([]byte, error) {
 	for tick := -maximum; tick <= maximum; tick += 4 {
 		y := zero - int(float64(tick)*scale)
 		drawLine(img, chartPlotLeft, y, right, y, color.RGBA{225, 225, 225, 255})
-		label(57, y+5, fmt.Sprint(tick))
+		label(57, y+5, strconv.Itoa(tick))
 	}
 	label(2, 18, "Home lead")
 	label(2, chartImageHeight-5, "Away lead")
@@ -111,7 +113,7 @@ func scoreChartWithWidth(s *Summary, widthRatio float64) ([]byte, error) {
 		}
 		label(x+4, chartImageHeight-20, fmt.Sprintf("Set %d", set.Number))
 		// Per-set annotations provide context above and below the score-difference area.
-		for team := 0; team < 2; team++ {
+		for team := range 2 {
 			p := s.Teams[team].Sets[set.Number]
 			if p == nil {
 				continue
@@ -201,8 +203,8 @@ func chartMarkPriority(kind string) int {
 }
 
 func placeChartMarks(marks []chartMark, left, right, top, bottom int) []chartMark {
-	sort.SliceStable(marks, func(i, j int) bool {
-		return chartMarkPriority(marks[i].kind) < chartMarkPriority(marks[j].kind)
+	slices.SortStableFunc(marks, func(a, b chartMark) int {
+		return cmp.Compare(chartMarkPriority(a.kind), chartMarkPriority(b.kind))
 	})
 	placed := make([]chartMark, 0, len(marks))
 	for _, mark := range marks {
@@ -289,6 +291,8 @@ func drawScoreMark(img *image.RGBA, x, y int, kind string) {
 	case "error":
 		drawThickLine(img, x-4, y-4, x+4, y+4, white)
 		drawThickLine(img, x+4, y-4, x-4, y+4, white)
+	default:
+		// Unknown marks have no symbol.
 	}
 }
 
@@ -305,7 +309,7 @@ func drawTimeoutClock(img *image.RGBA, x, y, radius int) {
 			}
 		}
 	}
-	for offset := 0; offset < 2; offset++ {
+	for offset := range 2 {
 		drawLine(img, x+offset, y, x+offset, y-radius*2/3, color.White)
 		drawLine(img, x, y+offset, x+radius/2, y+radius/3+offset, color.White)
 	}
@@ -318,6 +322,7 @@ func drawLine(img *image.RGBA, x0, y0, x1, y1 int, c color.Color) {
 		img.Set(x0+dx*i/steps, y0+dy*i/steps, c)
 	}
 }
+
 func abs(n int) int {
 	if n < 0 {
 		return -n

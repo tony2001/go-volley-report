@@ -81,6 +81,75 @@ func TestAnalyzeScoreCorrection(t *testing.T) {
 	}
 }
 
+func TestRotationPeriodsRallyBoundaries(t *testing.T) {
+	t.Parallel()
+	r := func(code, set, position string) dvw.ScoutRecord {
+		return dvw.ScoutRecord{Code: code, SetNumber: set, HomeSetterPosition: position, VisitingSetterPosition: position}
+	}
+	for _, tc := range []struct {
+		name string
+		rows []dvw.ScoutRecord
+		want []RotationPeriod
+	}{
+		{
+			name: "score correction",
+			rows: []dvw.ScoutRecord{r("*01SQ#", "1", "1"), r("*p05:00", "1", "1"), r("a02SQ=", "1", "2"), r("*p06:00", "1", "2")},
+			want: []RotationPeriod{{Set: 1, Position: 2, Stats: TeamPeriod{PointsFor: 1, ReceiveRallies: 1, Sideouts: 1}}},
+		},
+		{
+			name: "missing point records",
+			rows: []dvw.ScoutRecord{r("*01SQ#", "1", "1")},
+		},
+		{
+			name: "repeated serve",
+			rows: []dvw.ScoutRecord{r("*01SQ+", "1", "1"), r("a02SQ=", "1", "2"), r("*p01:00", "1", "2")},
+			want: []RotationPeriod{{Set: 1, Position: 2, Stats: TeamPeriod{PointsFor: 1, ReceiveRallies: 1, Sideouts: 1}}},
+		},
+		{
+			name: "unknown rotations",
+			rows: []dvw.ScoutRecord{r("*01SQ#", "1", ""), r("*p01:00", "1", "")},
+			want: []RotationPeriod{{Set: 1, Stats: TeamPeriod{PointsFor: 1, ServeRallies: 1, Breakpoints: 1}}},
+		},
+		{
+			name: "set boundary",
+			rows: []dvw.ScoutRecord{r("a02SQ+", "1", "1"), r("*01SQ#", "2", "2"), r("*p01:00", "2", "2")},
+			want: []RotationPeriod{{Set: 2, Position: 2, Stats: TeamPeriod{PointsFor: 1, ServeRallies: 1, Breakpoints: 1}}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := analysisFixture(t)
+			if err := f.Section(dvw.SectionScout).SetScoutRecords(tc.rows); err != nil {
+				t.Fatal(err)
+			}
+			s, err := Analyze(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			counts := func(p TeamPeriod) [6]int {
+				return [6]int{p.PointsFor, p.PointsAgainst, p.ServeRallies, p.Breakpoints, p.ReceiveRallies, p.Sideouts}
+			}
+			if len(s.RotationPeriods) != 2*len(tc.want) {
+				t.Fatalf("rotation periods: %+v", s.RotationPeriods)
+			}
+			for i, want := range tc.want {
+				got := s.RotationPeriods[i]
+				if got.Team != 0 || got.Set != want.Set || got.Position != want.Position || counts(got.Stats) != counts(want.Stats) {
+					t.Fatalf("rotation period: %+v, want %+v", got, want)
+				}
+			}
+			for _, p := range s.RotationPeriods {
+				if counts(p.Stats) != counts(*s.Teams[p.Team].Sets[p.Set]) || counts(p.Stats) != counts(s.Teams[p.Team].Rotations[p.Position]) {
+					t.Fatalf("rotation period differs from existing statistics: %+v", p)
+				}
+			}
+			if tc.name == "repeated serve" && (s.Teams[0].Players[0].Rallies.ServeRallies != 0 || s.Teams[1].Players[0].Rallies.ServeRallies != 1) {
+				t.Fatal("rally attributed to an earlier serve")
+			}
+		})
+	}
+}
+
 func TestAnalyzeTimeouts(t *testing.T) {
 	t.Parallel()
 	f := dvw.NewFile()
@@ -134,6 +203,7 @@ func TestChartErrors(t *testing.T) {
 		{"blocked attack excluded", "*01AH/", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := dvw.NewFile()
 			f.Section(dvw.SectionTeams).Lines = []dvw.Line{{Text: "1;Home;"}, {Text: "2;Away;"}}
 			if err := f.Section(dvw.SectionScout).SetScoutRecords([]dvw.ScoutRecord{
@@ -173,6 +243,7 @@ func TestGodvwScoutSemantics(t *testing.T) {
 		{name: "transition reception", raw: "a02RH-", wantSkill: dvw.ScoutSkillReception, wantTeam: dvw.ScoutTeamVisiting, wantTransition: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			code, err := dvw.ParseScoutCode(tc.raw)
 			if err != nil {
 				t.Fatal(err)
