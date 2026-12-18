@@ -36,6 +36,7 @@ func addPlayerPages(m core.Maroto, summary *Summary) error {
 			if err != nil {
 				return fmt.Errorf("%s #%d: %w", team.Name, player.Number, err)
 			}
+			rows = append(reportScopeRows(summary), rows...)
 			m.AddPages(page.New().Add(rows...))
 		}
 	}

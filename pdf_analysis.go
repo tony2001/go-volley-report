@@ -1,0 +1,270 @@
+package volleyreport
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"io"
+	"math"
+	"sort"
+
+	"github.com/johnfercher/maroto/v2"
+	pdfimage "github.com/johnfercher/maroto/v2/pkg/components/image"
+	"github.com/johnfercher/maroto/v2/pkg/components/page"
+	"github.com/johnfercher/maroto/v2/pkg/components/row"
+	"github.com/johnfercher/maroto/v2/pkg/components/text"
+	"github.com/johnfercher/maroto/v2/pkg/config"
+	"github.com/johnfercher/maroto/v2/pkg/consts/extension"
+	"github.com/johnfercher/maroto/v2/pkg/consts/fontstyle"
+	"github.com/johnfercher/maroto/v2/pkg/core"
+	"github.com/johnfercher/maroto/v2/pkg/fontrepository"
+	"github.com/johnfercher/maroto/v2/pkg/props"
+)
+
+func writeAnalysisPDF(w io.Writer, summary *Summary, report Report) error {
+	if summary == nil {
+		return fmt.Errorf("nil summary")
+	}
+	fonts, err := fontrepository.New().
+		AddUTF8FontFromBytes("report", fontstyle.Normal, reportFont).
+		AddUTF8FontFromBytes("report", fontstyle.Bold, reportBoldFont).Load()
+	if err != nil {
+		return fmt.Errorf("load report font: %w", err)
+	}
+	cfg := config.NewBuilder().WithMaxGridSize(reportGridSize).
+		WithLeftMargin(10).WithRightMargin(10).WithTopMargin(8).WithBottomMargin(8).
+		WithCustomFonts(fonts).WithDefaultFont(&props.Font{Family: "report", Size: 9}).Build()
+	m := maroto.New(cfg)
+	titles := map[Report]string{ReportRotations: "Rotation report", ReportPlayers: "Player reports", ReportCourt: "Court directions", ReportSetter: "Setter distribution"}
+	if report == ReportRotations || report == ReportSetter || report == ReportPlayers && len(summary.Teams[0].Players)+len(summary.Teams[1].Players) == 0 {
+		m.AddRows(text.NewAutoRow(titles[report], props.Text{Size: 16, Style: fontstyle.Bold}),
+			text.NewAutoRow(summary.Teams[0].Name+" - "+summary.Teams[1].Name), row.New(3))
+		m.AddRows(reportScopeRows(summary)...)
+	}
+	switch report {
+	case ReportRotations:
+		addRotationRows(m, summary)
+	case ReportPlayers:
+		if err := addPlayerPages(m, summary); err != nil {
+			return err
+		}
+	case ReportCourt:
+		if err := addCourtPages(m, summary); err != nil {
+			return err
+		}
+	case ReportSetter:
+		addDistributionRows(m, summary)
+	}
+	if len(summary.Warnings) > 0 {
+		m.AddRows(row.New(3), text.NewAutoRow("Data notes", props.Text{Style: fontstyle.Bold}))
+		for _, warning := range summary.Warnings {
+			m.AddRows(text.NewAutoRow(warning, props.Text{Size: 8}))
+		}
+	}
+	doc, err := m.Generate()
+	if err != nil {
+		return fmt.Errorf("generate %s PDF: %w", report, err)
+	}
+	data := doc.GetBytes()
+	n, err := w.Write(data)
+	if err != nil {
+		return fmt.Errorf("write PDF: %w", err)
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
+func reportScopeRows(summary *Summary) []core.Row {
+	if len(summary.SelectedSets) == 0 {
+		return nil
+	}
+	return []core.Row{text.NewAutoRow(
+		fmt.Sprintf("Report scope: sets %v. Match result metadata can include other sets.", summary.SelectedSets),
+		props.Text{Size: 8},
+	)}
+}
+
+func addRotationRows(m core.Maroto, s *Summary) {
+	m.AddRows(text.NewAutoRow("SO = points won while receiving. BP = points won while serving. Counts include completed rallies with consecutive scores. P1-P6 identify the team's setter position; ? means unknown.", props.Text{Size: 8}), row.New(3))
+	widths := []int{120, 120, 120, 120, 130, 130, 130, 130}
+	for team := range s.Teams {
+		m.AddRows(text.NewAutoRow(s.Teams[team].Name, props.Text{Style: fontstyle.Bold}),
+			tableRow(widths, []string{"Set", "Position", "Won", "Lost", "SO won/recv", "SO%", "BP won/serve", "BP%"}, shadeHeader, 7, 8, fontstyle.Normal))
+		found := false
+		for i, p := range s.RotationPeriods {
+			if p.Team != team {
+				continue
+			}
+			found = true
+			v := p.Stats
+			m.AddRows(tableRow(widths, []string{fmt.Sprint(p.Set), numberOrUnknown(p.Position), fmt.Sprint(v.PointsFor), fmt.Sprint(v.PointsAgainst),
+				fmt.Sprintf("%d/%d", v.Sideouts, v.ReceiveRallies), percent(v.Sideouts, v.ReceiveRallies),
+				fmt.Sprintf("%d/%d", v.Breakpoints, v.ServeRallies), percent(v.Breakpoints, v.ServeRallies)}, alternatingShade(i), 7, 8, fontstyle.Normal))
+		}
+		if !found {
+			m.AddRows(text.NewAutoRow("No completed rally data."))
+		}
+		m.AddRows(row.New(4))
+	}
+}
+
+func numberOrUnknown(value int) string {
+	if value == 0 {
+		return "?"
+	}
+	return fmt.Sprint(value)
+}
+
+func addDistributionRows(m core.Maroto, s *Summary) {
+	type contextKey struct {
+		team, set, setter, rotation int
+		reception                   string
+	}
+	context := func(g Distribution) contextKey {
+		return contextKey{g.Team, g.Set, g.Setter, g.Rotation, g.Reception}
+	}
+	totals := map[contextKey]int{}
+	for _, g := range s.Distribution {
+		totals[context(g)] += g.Attempts
+	}
+	m.AddRows(text.NewAutoRow("Setter attribution requires the immediately preceding contact to be a set by the same team. ? means unknown. Rec is the reception grade on the first attack; - means no reception context. Share is within the same set, setter, rotation and reception context.", props.Text{Size: 8}), row.New(3))
+	widths := []int{55, 70, 55, 60, 90, 65, 90, 70, 75, 90, 85, 100, 95}
+	for team := range s.Teams {
+		m.AddRows(text.NewAutoRow(s.Teams[team].Name, props.Text{Style: fontstyle.Bold}),
+			tableRow(widths, []string{"Set", "Setter", "Rot", "Rec", "Attacker", "Zone", "Combo", "Att", "Share", "Kill", "Kill%", "Err/Blk", "Eff%"}, shadeHeader, 7, 7, fontstyle.Normal))
+		found := false
+		for i, g := range s.Distribution {
+			if g.Team != team {
+				continue
+			}
+			found = true
+			total := totals[context(g)]
+			reception := g.Reception
+			if reception == "" {
+				reception = "-"
+			}
+			zone, combo := g.Zone, g.Combination
+			if zone == "" {
+				zone = "?"
+			}
+			if combo == "" {
+				combo = "?"
+			}
+			m.AddRows(tableRow(widths, []string{fmt.Sprint(g.Set), numberOrUnknown(g.Setter), numberOrUnknown(g.Rotation), reception, numberOrUnknown(g.Attacker), zone, combo,
+				fmt.Sprint(g.Attempts), percent(g.Attempts, total), fmt.Sprint(g.Kills), percent(g.Kills, g.Attempts),
+				fmt.Sprintf("%d/%d", g.Errors, g.Blocked), percent(g.Kills-g.Errors-g.Blocked, g.Attempts)}, alternatingShade(i), 7, 7, fontstyle.Normal))
+		}
+		if !found {
+			m.AddRows(text.NewAutoRow("No attack contacts."))
+		}
+		m.AddRows(row.New(4))
+	}
+}
+
+func addCourtPages(m core.Maroto, s *Summary) error {
+	for team := range s.Teams {
+		for _, skill := range []string{"S", "A"} {
+			var contacts []LocatedContact
+			for _, c := range s.Locations {
+				if c.Team == team && c.Skill == skill {
+					contacts = append(contacts, c)
+				}
+			}
+			name := "Serve"
+			if skill == "A" {
+				name = "Attack"
+			}
+			plotted := 0
+			zones := map[string]int{}
+			for _, c := range contacts {
+				if c.Start != nil && c.End != nil {
+					plotted++
+				}
+				start, end := knownCode(c.StartZone), knownCode(c.EndZone)
+				if start == "" {
+					start = "?"
+				}
+				if end == "" {
+					end = "?"
+				}
+				zones[start+" -> "+end]++
+			}
+			img, err := courtChart(contacts)
+			if err != nil {
+				return err
+			}
+			rows := []core.Row{
+				text.NewAutoRow(s.Teams[team].Name+" - "+name, props.Text{Size: 14, Style: fontstyle.Bold}),
+				text.NewAutoRow(fmt.Sprintf("%d contacts; %d complete directions; %d without both coordinates.", len(contacts), plotted, len(contacts)-plotted), props.Text{Size: 9}),
+				text.NewAutoRow("Starts face upward. Coordinates rotate 180 degrees when the start is in the upper half. Green = winner, red = error, blue = other. Circle = start; arrow = end.", props.Text{Size: 8}),
+				pdfimage.NewFromBytesRow(130, img, extension.Png),
+				tableRow([]int{500, 500}, []string{"Start zone -> end zone", "Contacts"}, shadeHeader, 6, 9, fontstyle.Normal),
+			}
+			keys := make([]string, 0, len(zones))
+			for key := range zones {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for i, key := range keys {
+				rows = append(rows, tableRow([]int{500, 500}, []string{key, fmt.Sprint(zones[key])}, alternatingShade(i), 6, 9, fontstyle.Normal))
+			}
+			rows = append(reportScopeRows(s), rows...)
+			m.AddPages(page.New().Add(rows...))
+		}
+	}
+	return nil
+}
+
+func courtChart(contacts []LocatedContact) ([]byte, error) {
+	img := image.NewRGBA(image.Rect(0, 0, 320, 580))
+	draw.Draw(img, img.Bounds(), &image.Uniform{color.RGBA{248, 250, 252, 255}}, image.Point{}, draw.Src)
+	ink := color.RGBA{92, 107, 120, 255}
+	line := func(x1, y1, x2, y2 int, c color.RGBA) {
+		steps := max(abs(x2-x1), abs(y2-y1), 1)
+		for i := 0; i <= steps; i++ {
+			x := x1 + (x2-x1)*i/steps
+			y := y1 + (y2-y1)*i/steps
+			img.Set(x, y, c)
+		}
+	}
+	for _, e := range [][4]int{{25, 20, 295, 20}, {25, 20, 25, 560}, {295, 20, 295, 560}, {25, 560, 295, 560}, {25, 290, 295, 290}, {25, 200, 295, 200}, {25, 380, 295, 380}} {
+		line(e[0], e[1], e[2], e[3], ink)
+	}
+	for _, c := range contacts {
+		if c.Start == nil || c.End == nil {
+			continue
+		}
+		start, end := *c.Start, *c.End
+		if start.Y > 49.5 {
+			start.X, start.Y = 99-start.X, 99-start.Y
+			end.X, end.Y = 99-end.X, 99-end.Y
+		}
+		sx, sy := 25+int(start.X/99*270), 20+int((99-start.Y)/99*540)
+		ex, ey := 25+int(end.X/99*270), 20+int((99-end.Y)/99*540)
+		shade := color.RGBA{50, 105, 170, 255}
+		if c.Evaluation == "#" {
+			shade = color.RGBA{25, 140, 80, 255}
+		} else if c.Evaluation == "=" {
+			shade = color.RGBA{195, 50, 50, 255}
+		}
+		line(sx, sy, ex, ey, shade)
+		for i := 0; i < 24; i++ {
+			angle := float64(i) * math.Pi / 12
+			img.Set(sx+int(3*math.Cos(angle)), sy+int(3*math.Sin(angle)), shade)
+		}
+		angle := math.Atan2(float64(ey-sy), float64(ex-sx))
+		for _, offset := range []float64{-0.5, 0.5} {
+			line(ex, ey, ex-int(9*math.Cos(angle+offset)), ey-int(9*math.Sin(angle+offset)), shade)
+		}
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}

@@ -28,6 +28,32 @@ per-set skill splits, and serve/reception rally results by set and setter positi
 Charts retain the same scale; a shorter set's plotted area ends earlier.
 Block efficiency is `(block kills - block errors) / recorded block contacts`.
 
+## Focused reports
+
+Use `-report rotations`, `players`, `court`, or `setter` for focused reports.
+
+- `rotations`: points won and lost, sideouts and breakpoints by team, set,
+  and setter position. Each rate includes its numerator and denominator.
+  Unknown positions appear as `?`.
+- `players`: individual player pages without the match summary.
+- `court`: serve and attack arrows, results, start/end zone counts, and
+  location coverage. Missing coordinates are not plotted. Each direction
+  rotates to put its start in the lower half. Zone counts use recorded codes.
+- `setter`: attack choices by team, set, setter, rotation, reception grade,
+  attacker, zone, and combination. Each row includes attempts, share, kills,
+  errors, blocked attacks, and efficiency. Attribution requires an immediately
+  preceding set by the same team. Unknown setters remain unknown. Share uses
+  all attempts in the same set, setter, rotation, and reception context.
+
+The Go API accepts `Options.Sets` to select sets. `AnalyzeSets` applies the
+same filter to an existing godvw file without changing it. An empty set list
+includes all sets. Set filters retain original match-result metadata and add
+a scope note. `Summary.Locations`, `Distribution`, and `RotationPeriods`
+also support application previews. Focused PDFs include input diagnostics.
+
+These reports use recorded contacts and outcomes. They do not claim numerical
+parity with DataVolley attack-phase classification.
+
 ## Install
 
 Go 1.26.1 or newer is required.
@@ -122,7 +148,7 @@ Chart statistics use the reference report's green/red performance thresholds
 and confidence check; insufficient samples stay neutral. Annotations currently
 summarize whole sets rather than the reference's within-set blocks.
 It does not yet implement within-set chart annotations,
-player ratings, or the beach report and court-location plots. Attack-phase
+player ratings, or the beach report. Attack-phase
 classification is inferred from contact order and is not numerically identical
 to datavolley's classification. Roster entries without participation metadata
 or a tracked contact are omitted. Scores use point records when available,

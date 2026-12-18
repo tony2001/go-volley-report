@@ -13,6 +13,14 @@ const (
 	ReportDefault Report = "default"
 	// ReportExtended adds per-set charts and player statistics pages to the match summary.
 	ReportExtended Report = "extended"
+	// ReportRotations shows sideout and breakpoint counts by set and setter position.
+	ReportRotations Report = "rotations"
+	// ReportPlayers shows individual player pages without the match summary.
+	ReportPlayers Report = "players"
+	// ReportCourt shows serve and attack directions and zone counts.
+	ReportCourt Report = "court"
+	// ReportSetter shows recorded setter-to-attacker distributions.
+	ReportSetter Report = "setter"
 )
 
 // WritePDF renders the default report layout.
@@ -32,6 +40,8 @@ func WritePDFWithReport(w io.Writer, summary *Summary, report Report) error {
 	switch report {
 	case ReportDefault:
 		return writeDefaultPDF(w, summary)
+	case ReportRotations, ReportPlayers, ReportCourt, ReportSetter:
+		return writeAnalysisPDF(w, summary, report)
 	case ReportExtended:
 		return writeExtendedPDF(w, summary)
 	default:

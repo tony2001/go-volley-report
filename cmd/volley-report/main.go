@@ -18,11 +18,11 @@ func main() {
 
 func run() error {
 	output := flag.String("o", "report.pdf", "output PDF path")
-	reportType := flag.String("report", string(report.ReportDefault), "report layout: default or extended")
+	reportType := flag.String("report", string(report.ReportDefault), "report layout: default, extended, rotations, players, court, setter")
 	encoding := flag.String("encoding", "utf-8", "input encoding: utf-8, windows-1250, windows-1252, iso-8859-1")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		return fmt.Errorf("usage: volley-report [-report default|extended] [-o report.pdf] [-encoding utf-8] match.dvw")
+		return fmt.Errorf("usage: volley-report [-report default|extended|rotations|players|court|setter] [-o report.pdf] [-encoding utf-8] match.dvw")
 	}
 	data, err := os.ReadFile(flag.Arg(0))
 	if err != nil {

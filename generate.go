@@ -26,6 +26,8 @@ const (
 // Options controls the text encoding used to read the DVW input.
 // An empty Encoding selects EncodingUTF8.
 type Options struct {
+	// Sets limits the report to these set numbers. Empty includes all sets.
+	Sets []int
 	// Report selects the PDF layout; empty selects ReportDefault.
 	Report Report
 	// Encoding selects the input text encoding; empty selects EncodingUTF8.
@@ -59,7 +61,7 @@ func GeneratePDF(input io.Reader, output io.Writer, options Options) (*Summary, 
 	if err != nil {
 		return nil, fmt.Errorf("parse DVW input: %w", err)
 	}
-	summary, err := Analyze(file)
+	summary, err := AnalyzeSets(file, options.Sets)
 	if err != nil {
 		return nil, fmt.Errorf("analyze match: %w", err)
 	}

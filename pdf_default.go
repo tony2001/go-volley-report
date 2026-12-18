@@ -71,6 +71,7 @@ func writeReportPDF(w io.Writer, summary *Summary, chartsOnSeparatePage bool) er
 		}
 	}
 	reportHeader(m, summary)
+	m.AddRows(reportScopeRows(summary)...)
 	for i, team := range summary.Teams {
 		if chartsOnSeparatePage && i > 0 {
 			m.AddRows(row.New(4))

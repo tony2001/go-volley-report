@@ -65,6 +65,11 @@ type ChartEvent struct {
 
 // Summary separates statistical calculations from PDF rendering.
 type Summary struct {
+	// SelectedSets records an explicit set filter. Empty includes all sets.
+	SelectedSets                 []int
+	Locations                    []LocatedContact
+	Distribution                 []Distribution
+	RotationPeriods              []RotationPeriod
 	Metadata                     dvw.MatchMetadata
 	Teams                        [2]Team
 	Scores                       []Score
@@ -218,6 +223,7 @@ func Analyze(f *dvw.File) (*Summary, error) {
 	if err := enrichSummary(out, f, records, codes); err != nil {
 		return nil, err
 	}
+	readAnalysisDetails(out, records, codes)
 	return out, nil
 }
 
