@@ -240,7 +240,7 @@ func courtChart(contacts []LocatedContact) ([]byte, error) {
 			img.Set(x, y, c)
 		}
 	}
-	for _, e := range [][4]int{{25, 20, 295, 20}, {25, 20, 25, 560}, {295, 20, 295, 560}, {25, 560, 295, 560}, {25, 290, 295, 290}, {25, 200, 295, 200}, {25, 380, 295, 380}} {
+	for _, e := range [][4]int{{52, 74, 268, 74}, {52, 74, 52, 506}, {268, 74, 268, 506}, {52, 506, 268, 506}, {52, 290, 268, 290}, {52, 218, 268, 218}, {52, 362, 268, 362}} {
 		line(e[0], e[1], e[2], e[3], ink)
 	}
 	for _, c := range contacts {
@@ -248,12 +248,12 @@ func courtChart(contacts []LocatedContact) ([]byte, error) {
 			continue
 		}
 		start, end := *c.Start, *c.End
-		if start.Y > 49.5 {
-			start.X, start.Y = 99-start.X, 99-start.Y
-			end.X, end.Y = 99-end.X, 99-end.Y
+		if start.Y > 50 {
+			start.X, start.Y = 99-start.X, 100-start.Y
+			end.X, end.Y = 99-end.X, 100-end.Y
 		}
-		sx, sy := 25+int(start.X/99*270), 20+int((99-start.Y)/99*540)
-		ex, ey := 25+int(end.X/99*270), 20+int((99-end.Y)/99*540)
+		sx, sy := courtPixel(start)
+		ex, ey := courtPixel(end)
 		shade := color.RGBA{50, 105, 170, 255}
 		switch c.Evaluation {
 		case "#":
@@ -278,4 +278,12 @@ func courtChart(contacts []LocatedContact) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+func courtPixel(point CourtPoint) (x, y int) {
+	// DVW grid cells include the space outside the court. The court boundaries
+	// lie at X=9.5..89.5 and Y=9.5..90.5; the net lies at Y=50.
+	x = 52 + int(math.Round((point.X-9.5)*216/80))
+	y = 506 - int(math.Round((point.Y-9.5)*432/81))
+	return x, y
 }

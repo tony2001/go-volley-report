@@ -38,7 +38,8 @@ Use `-report rotations`, `players`, `court`, or `setter` for focused reports.
 - `players`: individual player pages without the match summary.
 - `court`: serve and attack arrows, results, start/end zone counts, and
   location coverage. Missing coordinates are not plotted. Each direction
-  rotates to put its start in the lower half. Zone counts use recorded codes.
+  rotates to put its start in the lower half. Plots retain the space outside
+  the court in the DVW grid. Zone counts use recorded codes.
 - `setter`: attack choices by team, set, setter, rotation, reception grade,
   attacker, zone, and combination. Each row includes attempts, share, kills,
   errors, blocked attacks, and efficiency. Attribution requires an immediately

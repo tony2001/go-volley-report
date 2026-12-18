@@ -243,8 +243,8 @@ func TestParseCourtPoint(t *testing.T) {
 
 func TestCourtChartOrientation(t *testing.T) {
 	t.Parallel()
-	lower := LocatedContact{Start: parseCourtPoint("0100"), End: parseCourtPoint("9901"), Evaluation: "#"}
-	upper := LocatedContact{Start: parseCourtPoint("9901"), End: parseCourtPoint("0100"), Evaluation: "#"}
+	lower := LocatedContact{Start: parseCourtPoint("1090"), End: parseCourtPoint("9011"), Evaluation: "#"}
+	upper := LocatedContact{Start: parseCourtPoint("9011"), End: parseCourtPoint("1090"), Evaluation: "#"}
 	lowerChart, err := courtChart([]LocatedContact{lower})
 	if err != nil {
 		t.Fatal(err)
@@ -261,8 +261,34 @@ func TestCourtChartOrientation(t *testing.T) {
 		t.Fatal(err)
 	}
 	green := color.RGBA{25, 140, 80, 255}
-	if got := color.RGBAModel.Convert(img.At(298, 560)); got != green {
+	if got := color.RGBAModel.Convert(img.At(270, 503)); got != green {
 		t.Fatalf("start circle is not at the bottom right: %v", got)
+	}
+}
+
+func TestCourtPixelGeometry(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		point CourtPoint
+		x, y  int
+	}{
+		{"bottom left", CourtPoint{X: 9.5, Y: 9.5}, 52, 506},
+		{"top right", CourtPoint{X: 89.5, Y: 90.5}, 268, 74},
+		{"net center", CourtPoint{X: 49.5, Y: 50}, 160, 290},
+		{"lower attack line", CourtPoint{X: 49.5, Y: 36.5}, 160, 362},
+		{"upper attack line", CourtPoint{X: 49.5, Y: 63.5}, 160, 218},
+		{"behind baseline", CourtPoint{X: 49.5, Y: 0}, 160, 557},
+		{"left of sideline", CourtPoint{X: 0, Y: 50}, 26, 290},
+		{"middle attack", CourtPoint{X: 49, Y: 44}, 159, 322},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			x, y := courtPixel(tc.point)
+			if x != tc.x || y != tc.y {
+				t.Fatalf("courtPixel(%+v) = (%d, %d), want (%d, %d)", tc.point, x, y, tc.x, tc.y)
+			}
+		})
 	}
 }
 
