@@ -2,14 +2,17 @@ package volleyreport
 
 import (
 	"cmp"
+	"encoding/json"
+	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	dvw "github.com/tony2001/godvw"
 )
 
-// CourtPoint uses the DVW court coordinate grid, from 0 to 99 on each axis,
-// with the origin at the bottom left.
+// CourtPoint uses the DVW court coordinate plane, with the origin at bottom left.
+// Standard coordinates span 0..99; extended positions can lie outside this grid.
 type CourtPoint struct {
 	X, Y float64
 }
@@ -36,7 +39,8 @@ type RotationPeriod struct {
 	Stats               TeamPeriod
 }
 
-func readAnalysisDetails(out *Summary, records []dvw.ScoutRecord, codes []dvw.ScoutCode) {
+func readAnalysisDetails(out *Summary, records []dvw.ScoutRecord, codes []dvw.ScoutCode, file *dvw.File) {
+	extended := readExtendedCourtLocations(file, len(records))
 	type distributionKey struct {
 		team, set, setter, rotation, attacker int
 		reception, zone, combination          string
@@ -84,10 +88,18 @@ func readAnalysisDetails(out *Summary, records []dvw.ScoutRecord, codes []dvw.Sc
 		}
 		positions := [2]int{validPosition(record.HomeSetterPosition), validPosition(record.VisitingSetterPosition)}
 		if code.IsSkill(dvw.ScoutSkillServe) || code.IsSkill(dvw.ScoutSkillAttack) {
+			start, end := parseCourtPoint(record.StartCoordinate), parseCourtPoint(record.EndCoordinate)
+			extraStart, extraEnd := extended[i][0], extended[i][1]
+			if start == nil {
+				start = extraStart
+			}
+			if end == nil {
+				end = extraEnd
+			}
 			out.Locations = append(out.Locations, LocatedContact{
 				Team: team, Set: set, Player: code.PlayerNumber, Skill: code.SkillCode, Evaluation: code.EvaluationCode,
 				StartZone: code.StartZone, EndZone: code.EndZone,
-				Start: parseCourtPoint(record.StartCoordinate), End: parseCourtPoint(record.EndCoordinate),
+				Start: start, End: end,
 			})
 		}
 		if code.IsSkill(dvw.ScoutSkillReception) {
@@ -173,4 +185,50 @@ func parseCourtPoint(value string) *CourtPoint {
 	}
 	index--
 	return &CourtPoint{X: float64(index % 100), Y: float64(index / 100)}
+}
+
+func readExtendedCourtLocations(file *dvw.File, recordCount int) map[int][2]*CourtPoint {
+	locations := map[int][2]*CourtPoint{}
+	section := file.Section("3VSCOUTCOORDINATES")
+	if section == nil {
+		return locations
+	}
+	for _, line := range section.Lines {
+		fields := strings.SplitN(line.Text, ";", 3)
+		if len(fields) != 3 || fields[0] != "1" {
+			continue
+		}
+		index, err := strconv.Atoi(fields[1])
+		if err != nil || index < 1 || index > recordCount {
+			continue
+		}
+		start, end := extendedCourtPoints(fields[2])
+		locations[index-1] = [2]*CourtPoint{start, end}
+	}
+	return locations
+}
+
+// extendedCourtPoints reads metre-based positions from go-vscout's extension.
+// These positions can lie outside the standard DVW grid.
+func extendedCourtPoints(value string) (*CourtPoint, *CourtPoint) {
+	type point struct {
+		X, Y *float64
+	}
+	var extra struct {
+		Start, End *point
+	}
+	if json.Unmarshal([]byte(value), &extra) != nil {
+		return nil, nil
+	}
+	convert := func(p *point) *CourtPoint {
+		if p == nil || p.X == nil || p.Y == nil {
+			return nil
+		}
+		x, y := 9.5+*p.X/9*80, 9.5+(18-*p.Y)/18*81
+		if math.IsNaN(x) || math.IsNaN(y) || math.IsInf(x, 0) || math.IsInf(y, 0) {
+			return nil
+		}
+		return &CourtPoint{X: x, Y: y}
+	}
+	return convert(extra.Start), convert(extra.End)
 }

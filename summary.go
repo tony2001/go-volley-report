@@ -15,6 +15,8 @@ import (
 type SkillStats struct {
 	Total, Errors, Winners, Positive, Perfect, Blocked int
 	Efficiency                                         int
+	// Evaluations counts =, /, -, !, +, #, and unknown grades, in that order.
+	Evaluations [7]int
 }
 
 // RallyStats attributes completed rallies to the player who served or received.
@@ -69,6 +71,7 @@ type ChartEvent struct {
 type Summary struct {
 	// SelectedSets records an explicit set filter. Empty includes all sets.
 	SelectedSets                 []int
+	ReviewActions                []ReviewAction
 	Locations                    []LocatedContact
 	Distribution                 []Distribution
 	RotationPeriods              []RotationPeriod
@@ -225,7 +228,8 @@ func Analyze(f *dvw.File) (*Summary, error) {
 	if err := enrichSummary(out, f, records, codes); err != nil {
 		return nil, err
 	}
-	readAnalysisDetails(out, records, codes)
+	readAnalysisDetails(out, records, codes, f)
+	readPlayerReviews(out, records, codes, f)
 	return out, nil
 }
 
@@ -277,6 +281,11 @@ func countPeriodContact(period *PlayerPeriod, code dvw.ScoutCode) {
 
 func countSkill(stats *SkillStats, code dvw.ScoutCode) {
 	stats.Total++
+	grade := strings.Index("=/-!+#", code.EvaluationCode)
+	if len(code.EvaluationCode) != 1 || grade < 0 {
+		grade = 6
+	}
+	stats.Evaluations[grade]++
 	if code.IsSkill(dvw.ScoutSkillServe) {
 		if code.IsAce() || code.IsPositiveEvaluation() {
 			stats.Efficiency++
@@ -294,8 +303,11 @@ func countSkill(stats *SkillStats, code dvw.ScoutCode) {
 		}
 	}
 	if code.IsSkill(dvw.ScoutSkillDig) || code.IsSkill(dvw.ScoutSkillSet) || code.IsSkill(dvw.ScoutSkillFreeball) {
-		if code.IsPositiveEvaluation() {
+		if code.IsPositiveEvaluation() || code.EvaluationCode == "#" {
 			stats.Positive++
+		}
+		if code.EvaluationCode == "#" {
+			stats.Perfect++
 		}
 	}
 	if code.IsError() {

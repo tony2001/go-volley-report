@@ -30,7 +30,7 @@ func TestAnalyze(t *testing.T) {
 	if got := percent(p.Attack.Winners-p.Attack.Errors-p.Attack.Blocked, p.Attack.Total); got != "-25%" {
 		t.Fatalf("attack efficiency = %s", got)
 	}
-	if _, got := skillEfficiency(playerSkill{"Attack", p.Attack}); got != "-25%" {
+	if got := playerValues(p)[14]; got != "-25%" {
 		t.Fatalf("player page attack efficiency = %s", got)
 	}
 	if p.Reception.Positive != 2 || p.Reception.Perfect != 1 || p.Reception.Errors != 1 {
@@ -63,15 +63,16 @@ func TestAnalyze(t *testing.T) {
 	if !bytes.HasPrefix(pdf.Bytes(), []byte("%PDF-")) {
 		t.Fatal("invalid PDF output")
 	}
-	if got := pdfPageCount(pdf.Bytes()); got != 1 {
-		t.Fatalf("default report has %d pages, want 1", got)
+	if got := pdfPageCount(pdf.Bytes()); got != 4 {
+		t.Fatalf("default report has %d pages, want 4 (summary, comparison, and two team breakdowns)", got)
 	}
 
 	var extendedPDF bytes.Buffer
 	if err := WritePDFWithReport(&extendedPDF, summary, ReportExtended); err != nil {
 		t.Fatal(err)
 	}
-	wantPages := 2 + len(summary.Teams[0].Players) + len(summary.Teams[1].Players)
+	// Both fixture players have review actions and receive a review page.
+	wantPages := 9 + 2*(len(summary.Teams[0].Players)+len(summary.Teams[1].Players))
 	if got := pdfPageCount(extendedPDF.Bytes()); got != wantPages {
 		t.Fatalf("extended report has %d pages, want %d", got, wantPages)
 	}
@@ -100,9 +101,6 @@ func TestBlockEfficiency(t *testing.T) {
 	}
 	if got := player.Block; got.Total != 5 || got.Winners != 2 || got.Errors != 2 || got.Efficiency != 0 {
 		t.Fatalf("block statistics = %+v", got)
-	}
-	if _, got := skillEfficiency(playerSkill{"Block", player.Block}); got != "0%" {
-		t.Fatalf("block efficiency = %s, want 0%%", got)
 	}
 }
 
@@ -216,6 +214,59 @@ func TestAnalyzeUnsupportedSkillAndEvaluation(t *testing.T) {
 			}
 			if tc.name == "unknown skill" && len(summary.Teams[0].Players) != 0 {
 				t.Fatal("unknown skill should not be assigned to a recognized skill statistic")
+			}
+		})
+	}
+}
+
+func TestAnalyzeAllActionGrades(t *testing.T) {
+	t.Parallel()
+	for skillIndex, skill := range []string{"S", "R", "A", "B", "D", "E", "F"} {
+		t.Run(skill, func(t *testing.T) {
+			t.Parallel()
+			f := dvw.NewFile()
+			f.Section(dvw.SectionTeams).Lines = []dvw.Line{{Text: "1;Home;"}, {Text: "2;Away;"}}
+			var records []dvw.ScoutRecord
+			for _, grade := range "=/-!+#?" {
+				records = append(records, dvw.ScoutRecord{Code: "*01" + skill + "H" + string(grade), SetNumber: "1", HomeSetterPosition: "2"})
+			}
+			// Unknown players must appear in team totals without being attributed to player 1.
+			records = append(records, dvw.ScoutRecord{Code: "*$$" + skill + "H-", SetNumber: "1", HomeSetterPosition: "2"})
+			if err := f.Section(dvw.SectionScout).SetScoutRecords(records); err != nil {
+				t.Fatal(err)
+			}
+			summary, err := Analyze(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			team := summary.Teams[0]
+			for i, stats := range allSkills(team.Total) {
+				if i != skillIndex {
+					continue
+				}
+				want := [7]int{1, 1, 2, 1, 1, 1, 1}
+				if stats.stats.Total != 8 || stats.stats.Evaluations != want {
+					t.Fatalf("team %s: %+v", stats.name, stats.stats)
+				}
+				for label, player := range map[string]Player{"set": team.Sets[1].Player, "rotation": team.Rotations[2].Player} {
+					if got := allSkills(player)[i].stats.Evaluations; got != want {
+						t.Errorf("%s grades = %v, want %v", label, got, want)
+					}
+				}
+				p := team.Players[0]
+				if skillIndex >= 4 {
+					stats := allSkills(p)[i].stats
+					if stats.Positive != 2 || stats.Perfect != 1 {
+						t.Errorf("positive/perfect %s counts: %+v", skill, stats)
+					}
+				}
+				if got := allSkills(p)[i].stats.Evaluations; got != [7]int{1, 1, 1, 1, 1, 1, 1} {
+					t.Errorf("player grades = %v", got)
+				}
+				period := playerPeriod(p, 1)
+				if got := allSkills(Player{Serve: period.Serve, Reception: period.Reception, Attack: period.Attack, Block: period.Block, Dig: period.Dig, Set: period.Set, Freeball: period.Freeball})[i].stats.Evaluations; got != [7]int{1, 1, 1, 1, 1, 1, 1} {
+					t.Errorf("player set grades = %v", got)
+				}
 			}
 		})
 	}

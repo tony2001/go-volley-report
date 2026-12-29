@@ -12,6 +12,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/johnfercher/maroto/v2"
 	pdfimage "github.com/johnfercher/maroto/v2/pkg/components/image"
@@ -169,6 +170,7 @@ func addDistributionRows(m core.Maroto, s *Summary) {
 }
 
 func addCourtPages(m core.Maroto, s *Summary) error {
+	view := courtChartView(s.Locations)
 	for team := range s.Teams {
 		for _, skill := range []string{"S", "A"} {
 			var contacts []LocatedContact
@@ -181,12 +183,8 @@ func addCourtPages(m core.Maroto, s *Summary) error {
 			if skill == "A" {
 				name = "Attack"
 			}
-			plotted := 0
 			zones := map[string]int{}
 			for _, c := range contacts {
-				if c.Start != nil && c.End != nil {
-					plotted++
-				}
 				start, end := knownCode(c.StartZone), knownCode(c.EndZone)
 				if start == "" {
 					start = "?"
@@ -196,13 +194,14 @@ func addCourtPages(m core.Maroto, s *Summary) error {
 				}
 				zones[start+" -> "+end]++
 			}
-			img, err := courtChart(contacts)
+			img, err := courtChartInView(contacts, view)
 			if err != nil {
 				return err
 			}
 			rows := []core.Row{
 				text.NewAutoRow(s.Teams[team].Name+" - "+name, props.Text{Size: 14, Style: fontstyle.Bold}),
-				text.NewAutoRow(fmt.Sprintf("%d contacts; %d complete directions; %d without both coordinates.", len(contacts), plotted, len(contacts)-plotted), props.Text{Size: 9}),
+				text.NewAutoRow(reportPeriod(s), props.Text{Size: 8}),
+				text.NewAutoRow(locationCoverageText(contacts), props.Text{Size: 9}),
 			}
 			rows = append(rows, courtDirectionLegendRows()...)
 			rows = append(rows,
@@ -225,26 +224,24 @@ func addCourtPages(m core.Maroto, s *Summary) error {
 }
 
 func courtDirectionLegendRows() []core.Row {
-	columns := make([]core.Col, 0, 7)
+	columns := make([]core.Col, 0, 4)
 	for _, entry := range []struct {
-		name, meaning, evaluation string
+		label   string
+		contact LocatedContact
 	}{
-		{"Green", "= winner", "#"},
-		{"Red", "= error", "="},
-		{"Blue", "= other", ""},
+		{"Green: ace or kill", LocatedContact{Evaluation: "#"}},
+		{"Red: error or blocked attack", LocatedContact{Evaluation: "="}},
+		{"Blue: other graded outcome", LocatedContact{Evaluation: "+"}},
+		{"Gray: ungraded", LocatedContact{}},
 	} {
-		shade := courtOutcomeColor(entry.evaluation)
-		columns = append(columns,
-			text.NewCol(70, entry.name, props.Text{Size: 8, Style: fontstyle.Bold, Color: &props.Color{
-				Red: int(shade.R), Green: int(shade.G), Blue: int(shade.B),
-			}}),
-			text.NewCol(130, entry.meaning, props.Text{Size: 8}),
-		)
+		shade := courtContactColor(entry.contact)
+		columns = append(columns, text.NewCol(250, entry.label, props.Text{Size: 7, Color: &props.Color{Red: int(shade.R), Green: int(shade.G), Blue: int(shade.B)}}))
 	}
-	columns = append(columns, text.NewCol(400, "Circle = start; arrow = end.", props.Text{Size: 8}))
 	return []core.Row{
-		text.NewAutoRow("Starts face upward. Coordinates rotate 180 degrees when the start is in the upper half.", props.Text{Size: 8}),
+		text.NewAutoRow("Court: 9 x 18 m. Panels share the same scale, including the space outside the court.", props.Text{Size: 7}),
+		text.NewAutoRow("Starts face upward after a 180-degree rotation where needed. End-only positions retain their recorded orientation.", props.Text{Size: 7}),
 		row.New(4).Add(columns...),
+		text.NewAutoRow("Circle = start; arrow = end; cross = start only; square = end only. Unlocated contacts are counted but cannot be plotted.", props.Text{Size: 7}),
 	}
 }
 
@@ -260,6 +257,10 @@ func courtOutcomeColor(evaluation string) color.RGBA {
 }
 
 func courtChart(contacts []LocatedContact) ([]byte, error) {
+	return courtChartInView(contacts, courtChartView(contacts))
+}
+
+func courtChartInView(contacts []LocatedContact, view courtView) ([]byte, error) {
 	img := image.NewRGBA(image.Rect(0, 0, 320, 580))
 	draw.Draw(img, img.Bounds(), &image.Uniform{color.RGBA{248, 250, 252, 255}}, image.Point{}, draw.Src)
 	ink := color.RGBA{92, 107, 120, 255}
@@ -271,21 +272,46 @@ func courtChart(contacts []LocatedContact) ([]byte, error) {
 			img.Set(x, y, c)
 		}
 	}
-	for _, e := range [][4]int{{52, 74, 268, 74}, {52, 74, 52, 506}, {268, 74, 268, 506}, {52, 506, 268, 506}, {52, 290, 268, 290}, {52, 218, 268, 218}, {52, 362, 268, 362}} {
-		line(e[0], e[1], e[2], e[3], ink)
-	}
+	directions := make([]LocatedContact, 0, len(contacts))
 	for _, c := range contacts {
-		if c.Start == nil || c.End == nil {
+		directions = append(directions, normalizedCourtContact(c))
+	}
+	left, right, top, bottom := view.Left, view.Right, view.Top, view.Bottom
+	scale := min(1, 288/(right-left), 548/(bottom-top))
+	transform := func(x, y float64) (int, int) {
+		return int(math.Round(160 + (x-(left+right)/2)*scale)), int(math.Round(290 + (y-(top+bottom)/2)*scale))
+	}
+	for _, e := range [][4]int{{52, 74, 268, 74}, {52, 74, 52, 506}, {268, 74, 268, 506}, {52, 506, 268, 506}, {52, 290, 268, 290}, {52, 218, 268, 218}, {52, 362, 268, 362}} {
+		x1, y1 := transform(float64(e[0]), float64(e[1]))
+		x2, y2 := transform(float64(e[2]), float64(e[3]))
+		line(x1, y1, x2, y2, ink)
+	}
+	for _, d := range directions {
+		shade := courtContactColor(d)
+		if d.Start == nil || d.End == nil {
+			point := d.Start
+			if point == nil {
+				point = d.End
+			}
+			if point == nil {
+				continue
+			}
+			x, y := courtPlanePixel(*point)
+			px, py := transform(x, y)
+			if d.Start != nil {
+				line(px-4, py, px+4, py, shade)
+				line(px, py-4, px, py+4, shade)
+			} else {
+				for _, edge := range [][4]int{{-4, -4, 4, -4}, {4, -4, 4, 4}, {4, 4, -4, 4}, {-4, 4, -4, -4}} {
+					line(px+edge[0], py+edge[1], px+edge[2], py+edge[3], shade)
+				}
+			}
 			continue
 		}
-		start, end := *c.Start, *c.End
-		if start.Y > 50 {
-			start.X, start.Y = 99-start.X, 100-start.Y
-			end.X, end.Y = 99-end.X, 100-end.Y
-		}
-		sx, sy := courtPixel(start)
-		ex, ey := courtPixel(end)
-		shade := courtOutcomeColor(c.Evaluation)
+		x, y := courtPlanePixel(*d.Start)
+		sx, sy := transform(x, y)
+		x, y = courtPlanePixel(*d.End)
+		ex, ey := transform(x, y)
 		line(sx, sy, ex, ey, shade)
 		for i := range 24 {
 			angle := float64(i) * math.Pi / 12
@@ -309,4 +335,74 @@ func courtPixel(point CourtPoint) (x, y int) {
 	x = 52 + int(math.Round((point.X-9.5)*216/80))
 	y = 506 - int(math.Round((point.Y-9.5)*432/81))
 	return x, y
+}
+
+func courtContactColor(c LocatedContact) color.RGBA {
+	if !strings.Contains("=/-!+#", c.Evaluation) || len(c.Evaluation) != 1 {
+		return color.RGBA{115, 115, 115, 255}
+	}
+	if c.Skill == "A" && c.Evaluation == "/" {
+		return courtOutcomeColor("=")
+	}
+	return courtOutcomeColor(c.Evaluation)
+}
+
+type locationCoverage struct {
+	Complete, StartOnly, EndOnly, Unlocated int
+}
+
+func countLocations(contacts []LocatedContact) locationCoverage {
+	var coverage locationCoverage
+	for _, c := range contacts {
+		switch {
+		case c.Start != nil && c.End != nil:
+			coverage.Complete++
+		case c.Start != nil:
+			coverage.StartOnly++
+		case c.End != nil:
+			coverage.EndOnly++
+		default:
+			coverage.Unlocated++
+		}
+	}
+	return coverage
+}
+
+func locationCoverageText(contacts []LocatedContact) string {
+	c := countLocations(contacts)
+	return fmt.Sprintf("n=%d: %d arrows; %d start-only; %d end-only; %d unlocated", len(contacts), c.Complete, c.StartOnly, c.EndOnly, c.Unlocated)
+}
+
+type courtView struct {
+	Left, Right, Top, Bottom float64
+}
+
+func normalizedCourtContact(c LocatedContact) LocatedContact {
+	if c.Start != nil && c.Start.Y > 50 {
+		c.Start = &CourtPoint{99 - c.Start.X, 100 - c.Start.Y}
+		if c.End != nil {
+			c.End = &CourtPoint{99 - c.End.X, 100 - c.End.Y}
+		}
+	}
+	return c
+}
+
+func courtPlanePixel(p CourtPoint) (float64, float64) {
+	return 52 + (p.X-9.5)*216/80, 506 - (p.Y-9.5)*432/81
+}
+
+func courtChartView(contacts []LocatedContact) courtView {
+	view := courtView{16, 304, 16, 564}
+	for _, c := range contacts {
+		c = normalizedCourtContact(c)
+		for _, point := range []*CourtPoint{c.Start, c.End} {
+			if point == nil {
+				continue
+			}
+			x, y := courtPlanePixel(*point)
+			view.Left, view.Right = min(view.Left, x-10), max(view.Right, x+10)
+			view.Top, view.Bottom = min(view.Top, y-10), max(view.Bottom, y+10)
+		}
+	}
+	return view
 }

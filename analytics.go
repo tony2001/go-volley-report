@@ -3,19 +3,23 @@ package volleyreport
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	dvw "github.com/tony2001/godvw"
 )
 
 // SetInfo holds recorded set metadata, including partial scores and duration.
 type SetInfo struct {
-	Number     int
-	Score      string
-	Duration   string
-	FirstServe int // -1 means unknown.
+	Number   int
+	Score    string
+	Duration string
+	// DurationEstimated marks a duration inferred from timestamped rally events.
+	DurationEstimated bool
+	FirstServe        int // -1 means unknown.
 }
 
 // Timeout records the calling team and the last recorded score in its set.
@@ -141,14 +145,10 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, codes [
 		}
 		if code.Point {
 			pointCount++
-			dh, da := code.HomeScore-previous.Home, code.VisitingScore-previous.Away
-			previous = Score{Home: code.HomeScore, Away: code.VisitingScore}
-			// Rally metrics require exactly one new point, not a score correction.
-			if dh+da == 1 && dh >= 0 && da >= 0 {
-				winner := 0
-				if da == 1 {
-					winner = 1
-				}
+			current := Score{Home: code.HomeScore, Away: code.VisitingScore}
+			winner, complete := rallyWinner(previous, current)
+			previous = current
+			if complete {
 				completeRally(out, pending, set, winner, period)
 				for _, contact := range pending {
 					kind := ""
@@ -209,6 +209,7 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, codes [
 			info.Score = fmt.Sprintf("%d-%d", score.Home, score.Away)
 		}
 	}
+	inferSetDurations(setInfo, records, codes)
 	for _, info := range setInfo {
 		out.Sets = append(out.Sets, *info)
 	}
@@ -221,6 +222,85 @@ func enrichSummary(out *Summary, f *dvw.File, records []dvw.ScoutRecord, codes [
 		)
 	})
 	return nil
+}
+
+func inferSetDurations(sets map[int]*SetInfo, records []dvw.ScoutRecord, codes []dvw.ScoutCode) {
+	type span struct {
+		first, last, anchor time.Duration
+		count               int
+	}
+	spans := map[int]*span{}
+	videoSpans := map[int]map[string]*span{}
+	for i, record := range records {
+		if !codes[i].IsContact() && !codes[i].Point {
+			continue
+		}
+		set, _ := strconv.Atoi(record.SetNumber)
+		info := sets[set]
+		if info == nil || info.Duration != "" {
+			continue
+		}
+		seconds, err := strconv.ParseFloat(record.VideoTime, 64)
+		if err == nil && !math.IsNaN(seconds) && !math.IsInf(seconds, 0) && seconds >= 0 && seconds < float64((1<<63-1)/int64(time.Second)) {
+			if videoSpans[set] == nil {
+				videoSpans[set] = map[string]*span{}
+			}
+			stamp := time.Duration(seconds * float64(time.Second))
+			s := videoSpans[set][record.VideoFileNumber]
+			if s == nil {
+				videoSpans[set][record.VideoFileNumber] = &span{first: stamp, last: stamp, count: 1}
+			} else {
+				s.first = min(s.first, stamp)
+				s.last = max(s.last, stamp)
+				s.count++
+			}
+		}
+		stamp, err := time.Parse("15.04.05", record.Time)
+		if err != nil {
+			continue
+		}
+		clock := time.Duration(stamp.Hour())*time.Hour + time.Duration(stamp.Minute())*time.Minute + time.Duration(stamp.Second())*time.Second
+		s := spans[set]
+		if s == nil {
+			spans[set] = &span{first: clock, last: clock, anchor: clock, count: 1}
+			continue
+		}
+		// Contacts can be entered out of timestamp order. Unwrap clocks
+		// around the first event, then take the earliest and latest times.
+		current := clock
+		if clock-s.anchor < -12*time.Hour {
+			current += 24 * time.Hour
+		} else if clock-s.anchor > 12*time.Hour {
+			current -= 24 * time.Hour
+		}
+		s.first = min(s.first, current)
+		s.last = max(s.last, current)
+		s.count++
+	}
+	valid := func(s *span) bool {
+		return s != nil && s.count >= 2 && s.last > s.first && s.last-s.first <= 12*time.Hour
+	}
+	for set, info := range sets {
+		if info.Duration != "" {
+			continue
+		}
+		s := spans[set]
+		if !valid(s) {
+			s = nil
+			// Timestamps in different video files have independent origins.
+			// Do not subtract them or assume the clips cover a complete set.
+			if len(videoSpans[set]) == 1 {
+				for _, video := range videoSpans[set] {
+					s = video
+				}
+			}
+		}
+		if !valid(s) {
+			continue
+		}
+		info.Duration = fmt.Sprintf("%.1f", (s.last - s.first).Minutes())
+		info.DurationEstimated = true
+	}
 }
 
 func findPlayer(out *Summary, team, number int) *Player {
@@ -492,6 +572,9 @@ func addSkill(dst *SkillStats, src SkillStats) {
 	dst.Perfect += src.Perfect
 	dst.Blocked += src.Blocked
 	dst.Efficiency += src.Efficiency
+	for i, n := range src.Evaluations {
+		dst.Evaluations[i] += n
+	}
 }
 
 func addPeriod(dst *TeamPeriod, src TeamPeriod) {
@@ -499,6 +582,9 @@ func addPeriod(dst *TeamPeriod, src TeamPeriod) {
 	addSkill(&dst.Reception, src.Reception)
 	addSkill(&dst.Attack, src.Attack)
 	addSkill(&dst.Block, src.Block)
+	addSkill(&dst.Dig, src.Dig)
+	addSkill(&dst.Set, src.Set)
+	addSkill(&dst.Freeball, src.Freeball)
 	dst.PointsFor += src.PointsFor
 	dst.PointsAgainst += src.PointsAgainst
 	dst.ServeRallies += src.ServeRallies
@@ -509,4 +595,16 @@ func addPeriod(dst *TeamPeriod, src TeamPeriod) {
 	dst.ReceptionWins += src.ReceptionWins
 	dst.ChartErrors += src.ChartErrors
 	dst.ErrorOpportunities += src.ErrorOpportunities
+}
+
+// A completed rally adds one point; jumps and corrections have no inferred winner.
+func rallyWinner(before, after Score) (team int, complete bool) {
+	home, away := after.Home-before.Home, after.Away-before.Away
+	if home == 1 && away == 0 {
+		return 0, true
+	}
+	if home == 0 && away == 1 {
+		return 1, true
+	}
+	return 0, false
 }

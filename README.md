@@ -21,12 +21,97 @@ GOCACHE=/tmp/go-volleyreport-build-cache go build -o /tmp/volley-report ./cmd/vo
 
 Sample DVW files are included in `testdata/`.
 
-Use `-report extended` to keep the match tables on page one, put one score
-chart per set on page two, and add one statistics page per rostered player.
-Player pages include skill totals, outcome pie charts, match rates,
-per-set skill splits, and serve/reception rally results by set and setter position.
-Charts retain the same scale; a shorter set's plotted area ends earlier.
-Block efficiency is `(block kills - block errors) / recorded block contacts`.
+The default report starts with the match overview and an observed-rate
+comparison, then adds team breakdowns
+covering **every recorded skill**: serve, reception, attack, block, dig, set,
+and freeball. Each skill has its own table with full outcome names, such as
+"Blocked for reattack", "Perfect pass", and "No opponent attack". No evaluation
+code legend is needed. Evaluations with the same meaning share one column
+(block replay outcomes and poor sets). Every contact counts once, and outcome
+counts sum to Contacts. Ungraded includes missing or unrecognized evaluations.
+Player skill tables use compact blocks with outcome names, counts, and shares.
+All seven skills keep the same positions and show zeros when unused.
+Per-set and rally details have a separate page to keep player profiles comparable. Team tables use aligned
+numeric columns, light row shading, and a separate total row. Unknown-player
+contacts have their own row and remain in team totals. Large breakdowns continue
+onto additional pages.
+
+Use `-report extended` for the same overview and team breakdowns plus per-set
+score charts and individual player pages. Player pages include all seven
+skills and every grade, named match rates, per-set skill splits (including
+blocked attacks and attack efficiency), and serve/reception rally results by
+set and setter position. Set charts share the same lead scale; a deciding set's
+plotted area can end earlier. The horizontal axis is point-record order, not
+elapsed time.
+
+Both `players` and `extended` include a comparison matrix for each team and a
+strengths/training review on every player profile. The matrix keeps the same
+seven skill columns, shows good/risk rates among graded contacts, and displays
+an ungraded count only when ungraded contacts exist. Outcome groups are decoded below the matrix.
+Green highlights strength signals, red training signals, and grey mixed
+signals against the pooled named teammates, excluding the player being assessed.
+Unknown-player contacts are excluded from this peer baseline.
+
+Signals require at least 10 graded contacts and 80% grading coverage for both
+player and peers. A strength signal requires a good rate at least 10 percentage
+points higher with no higher risk rate; a training signal requires a risk rate
+at least 10 points higher with no higher good rate. Other differences of at
+least 10 points are mixed. These are descriptive screening rules, not statistical
+tests or universal coaching targets. All skills remain visible when samples are
+small or missing. Review items name the most frequent recorded risk outcome;
+roles, opponents, and rotations still require a coach's interpretation.
+
+The overview uses ace rate and perfect reception rate rather than unnamed
+serve/reception efficiency formulas. Positive reception includes `+` and `#`;
+perfect reception includes `#` only. Dig, set, and freeball positive counts
+include both `+` and `#`. Attack efficiency is
+`(kills - errors - blocked attacks) / attacks`. Team rally tables show the
+numerators and denominators for breakpoint and sideout rates. Breakpoint rate
+is wins / served rallies; sideout rate is wins / receiving rallies, including
+opponent service errors. Reception win rate uses only rallies with a recorded
+reception and is labeled separately as `RecW%`.
+
+Set durations use the recorded duration when available. Otherwise, `~` marks
+an estimate from the first and last timestamped rally events in that set,
+including midnight crossings. When wall-clock times are missing, video timestamps
+provide the fallback if the set uses one video file. Independent video timelines
+are never subtracted from each other. Partial files yield only their observed span.
+Contact timestamps may be out of order; estimates use their earliest and latest
+values. Missing or identical timestamps leave the duration unavailable.
+
+Overview set points count validated single-point rallies. `Other` is the
+residual after recorded aces, kills, and block kills; it is not an independently
+scouted opponent-error count. An inconsistent residual is shown as `-`.
+Score corrections and unfinished rallies do not enter rally rates, but their
+contacts remain in the skill tables. Match totals also retain contacts with
+missing set numbers, so they can differ from the sum of set rows.
+
+## Reading the comparisons
+
+The observed-rate page asks how recorded team outcomes compare over the listed
+sets. Paired bars share a 0–100% axis; blue identifies home and orange identifies
+away. Every value includes its numerator and denominator. Zero outcomes with
+known attempts show 0%; absent opportunities show “No attempts” and no bar.
+Rally rates pool eligible rallies, rather than averaging set percentages.
+
+Evaluation coverage appears before the comparison and by skill below it.
+Skill rates divide recorded outcomes by all recorded contacts, including
+ungraded contacts. Ungraded outcomes remain unknown. Unequal grading can make
+these observed shares unsuitable for performance comparisons. The reports
+make no significance or population-performance claim; sampling uncertainty
+is not estimated because contacts and rallies can be dependent.
+
+Player rates use the same event/attempt format and include the team's pooled
+rate as a baseline. The team includes the player and unknown-player contacts.
+Court panels share one spatial scale across the report. Known starts are
+rotated to face upward; end-only points retain their recorded orientation.
+Every chart page includes sport, available competition/date, reported sets,
+and its recorded-contact or point-record sample size.
+
+To reproduce a report, use the same DVW, set selection, and report mode. The
+comparison is drawn as PDF vectors in `pdf_comparison.go`; score and court
+plots are rendered in `pdf_chart.go` and `pdf_analysis.go`. No external sports
+data or inferred locations are added.
 
 ## Focused reports
 
@@ -36,10 +121,15 @@ Use `-report rotations`, `players`, `court`, or `setter` for focused reports.
   and setter position. Each rate includes its numerator and denominator.
   Unknown positions appear as `?`.
 - `players`: individual player pages without the match summary. Players with
-  complete locations also get a page with serve and attack direction charts.
+  at least one recorded location also get serve and attack location charts.
   The `extended` report includes these direction pages too.
 - `court`: serve and attack arrows, results, start/end zone counts, and
-  location coverage. Missing coordinates are not plotted. Each direction
+  location coverage. The reader also accepts go-vscout’s `[3VSCOUTCOORDINATES]` extension
+  section for exact metre-based positions outside the DVW
+  grid. Charts expand to include those positions. Other DVW readers may ignore
+  this extension. Complete locations draw arrows; start-only positions draw
+  crosses, and end-only positions draw squares. Unlocated contacts remain in
+  coverage counts. Each direction
   rotates to put its start in the lower half. Plots retain the space outside
   the court in the DVW grid. Zone counts use recorded codes.
 - `setter`: attack choices by team, set, setter, rotation, reception grade,
@@ -134,12 +224,13 @@ Scoring points are aces + winning attacks + winning blocks. Attack efficiency
 is `(kills - errors - blocked attacks) / attacks`. Positive reception includes
 `+` and `#`; perfect reception includes only `#`. Unknown-player contacts count
 in team totals and produce warnings. Unknown skills are omitted from skill
-statistics; unknown evaluations are counted as neutral contacts. Both produce
+statistics; missing or unrecognized evaluations count in contacts and the
+Ungraded column. They contribute no winner or error. Both produce
 warnings, which are printed to stderr. Malformed DVW input still stops
 generation.
 
 This implements the indoor report structure, not full volleyreport parity.
-It includes rotation, sideout, breakpoint, opponent-error and inferred
+It includes rotation, sideout, breakpoint, residual-point and inferred
 attack-phase statistics. Lineup badges distinguish starting positions (dark),
 starting setters (white with an outline), and substitution targets (gray with
 an outline). Libero badges are gray; a dot marks an unknown substitution target.
@@ -148,9 +239,9 @@ position; substitution targets come from `c`/`C` events with `:` or `.` separato
 Timeouts appear as gray clock symbols on the score chart, above the filled
 area for home-team timeouts and below it for visiting-team timeouts. Markers
 use the last recorded score and do not add a rally.
-Chart statistics use the reference report's green/red performance thresholds
-and confidence check; insufficient samples stay neutral. Annotations currently
-summarize whole sets rather than the reference's within-set blocks.
+Chart annotations show raw set counts without performance thresholds. Symbols
+stack vertically at their recorded point positions. Annotations summarize
+whole sets rather than the reference's within-set blocks.
 It does not yet implement within-set chart annotations,
 player ratings, or the beach report. Attack-phase
 classification is inferred from contact order and is not numerically identical
@@ -174,3 +265,30 @@ Roboto Condensed was designed by Christian Robertson and is distributed under
 the [Apache 2.0 license](fonts/LICENSE-2.0.txt). The font was obtained from
 the volleyreport distribution; the bold variant comes from googlefonts/roboto.
 The Go implementation is independently written.
+
+Overview tables highlight column extremes within each team: red for the most
+errors/blocked attacks or the fewest positive outcomes; green for the opposite
+extremes. Ties share the colour. Intermediate values, identical columns, volume,
+and totals stay grey. Players without attempts in a skill do not compete for its
+lowest result. Skill comparisons require 80% grading; percentage comparisons also
+require 20 attempts per row. Players are compared with players, sets with sets.
+Counts reflect opportunity and are review flags, not player ability ratings.
+
+The "All actions by player" tables use the same best/worst highlighting for
+favorable and adverse outcome counts. Intermediate outcomes, Contacts, Ungraded,
+unknown-player rows and team totals stay neutral. Comparisons require 80% grading,
+exclude players without contacts in the skill, and retain tied extremes.
+
+Player profile outcome counts share the exact teammate highlights used in the
+"All actions by player" tables. Per-set skill and rally tables highlight the
+player's best/worst sets using the same eligibility and tie rules. Volume,
+intermediate outcomes, ungraded contacts and totals remain neutral; all seven
+skills retain their fixed positions and zero counts.
+
+Player and extended reports add error-review pages for players with recorded
+errors or blocked attacks. Each row gives the skill, decoded outcome, set,
+rally number and closing score (home-away), video filename (without directory paths), and whole-second source action
+timestamp. Rally number is the sum of the closing scores. Unknown closing
+points, score jumps, corrections and unfinished rallies are marked Unknown;
+missing timestamps remain unavailable. Set filters also apply to review lists.
+Pages repeat their title and column headings after every 30 actions.

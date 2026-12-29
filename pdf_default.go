@@ -69,13 +69,11 @@ func writeReportPDF(w io.Writer, summary *Summary, chartsOnSeparatePage bool) er
 		WithLeftMargin(10).WithRightMargin(10).WithTopMargin(3).WithBottomMargin(5).
 		WithCustomFonts(fonts).WithDefaultFont(&props.Font{Family: "report", Size: 7}).Build()
 	m := maroto.New(cfg)
-	if !chartsOnSeparatePage {
-		if err := m.RegisterFooter(legendRows()...); err != nil {
-			return fmt.Errorf("register legend footer: %w", err)
-		}
-	}
+
 	reportHeader(m, summary)
 	m.AddRows(reportScopeRows(summary)...)
+	m.AddRows(text.NewAutoRow("Within each team table: red = worst column value, green = best; ties highlighted. Grey = intermediate, equal, volume, missing or totals.", props.Text{Size: 5.5}), row.New(1))
+	m.AddRows(text.NewAutoRow("Compare players with players and sets with sets. Skill columns require 80% grading; rates also require 20 attempts. Counts depend on opportunities; these are review flags, not ability rankings.", props.Text{Size: 5.5}), row.New(2))
 	for i, team := range &summary.Teams {
 		if chartsOnSeparatePage && i > 0 {
 			m.AddRows(row.New(4))
@@ -90,7 +88,7 @@ func writeReportPDF(w io.Writer, summary *Summary, chartsOnSeparatePage bool) er
 			if err != nil {
 				return fmt.Errorf("render score chart: %w", err)
 			}
-			m.AddRows(row.New(2))
+			m.AddRows(row.New(2), text.NewAutoRow(fmt.Sprintf("Score lead: home minus away | n=%d point records | each step is one recorded point; each set restarts at zero", len(summary.Scores)), props.Text{Size: 6}))
 			m.AddRows(pdfimage.NewFromBytesRow(51, chart, extension.Png))
 			m.AddRows(row.New(2))
 		}
@@ -99,14 +97,18 @@ func writeReportPDF(w io.Writer, summary *Summary, chartsOnSeparatePage bool) er
 		m.AddRows(row.New(4))
 	}
 	footerTables(m, summary)
+	addComparisonPage(m, summary)
 	if chartsOnSeparatePage {
-		m.AddRows(legendRows()...)
 		if err := addSetChartPage(m, summary); err != nil {
 			return fmt.Errorf("render set charts: %w", err)
 		}
 		if err := addPlayerPages(m, summary); err != nil {
 			return fmt.Errorf("render player pages: %w", err)
 		}
+	}
+	for _, team := range summary.Teams {
+		rows := append(reportScopeRows(summary), teamActionRows(team)...)
+		m.AddPages(pdfpage.New().Add(rows...))
 	}
 	doc, err := m.Generate()
 	if err != nil {
@@ -124,10 +126,18 @@ func writeReportPDF(w io.Writer, summary *Summary, chartsOnSeparatePage bool) er
 }
 
 func addSetChartPage(m core.Maroto, summary *Summary) error {
-	const fullChartHeight = 51.0
-
+	chartHeight := 51.0
+	if len(summary.Sets) >= 5 {
+		chartHeight = 46
+	}
+	maximum := scoreChartMaximum(summary)
 	widthRatios := setChartWidthRatios(summary)
-	rows := make([]core.Row, 0, len(summary.Sets)*3)
+	rows := []core.Row{
+		text.NewAutoRow("Score lead by set", props.Text{Size: 14, Style: fontstyle.Bold}),
+		text.NewAutoRow(reportPeriod(summary), props.Text{Size: 8}),
+		text.NewAutoRow(fmt.Sprintf("Shared lead scale: -%d to +%d points. Lead = home minus away; each step is one point record, not elapsed time.", maximum, maximum), props.Text{Size: 7}),
+		text.NewAutoRow("BP = wins / served rallies; SO = wins / receiving rallies. Counts describe recorded events; no performance thresholds are applied.", props.Text{Size: 7}),
+	}
 	for _, set := range summary.Sets {
 		setSummary := *summary
 		setSummary.Sets = []SetInfo{set}
@@ -139,13 +149,13 @@ func addSetChartPage(m core.Maroto, summary *Summary) error {
 		setSummary.Timeouts = timeoutsForSet(summary.Timeouts, set.Number)
 
 		widthRatio := widthRatios[set.Number]
-		chart, err := scoreChartWithWidth(&setSummary, widthRatio)
+		chart, err := scoreChartWithScale(&setSummary, widthRatio, maximum)
 		if err != nil {
 			return fmt.Errorf("set %d: %w", set.Number, err)
 		}
 		rows = append(rows,
 			row.New(2),
-			pdfimage.NewFromBytesRow(fullChartHeight, chart, extension.Png),
+			pdfimage.NewFromBytesRow(chartHeight, chart, extension.Png),
 			row.New(2),
 		)
 	}
@@ -286,17 +296,30 @@ func reportHeader(m core.Maroto, s *Summary) {
 		if i == count-1 {
 			width = setsWidth - width*i
 		}
+		duration := "Duration unavailable"
+		if set.Duration != "" {
+			duration = set.Duration + " min"
+			if set.DurationEstimated {
+				duration = "~" + duration
+			}
+		}
 		c := col.New(width).Add(
 			line.New(props.Line{Color: &headerColor, Thickness: 4.5, OffsetPercent: 15, SizePercent: 100}),
 			line.New(props.Line{Color: &stripeColor, Thickness: 4.5, OffsetPercent: 45, SizePercent: 100}),
 			text.New(fmt.Sprintf("Set %d", set.Number), props.Text{Top: 0.5, Align: align.Center, Size: 8}),
 			text.New(set.Score, props.Text{Top: 5, Align: align.Center, Size: 8}),
-			text.New(set.Duration+" min", props.Text{Top: 9.5, Align: align.Center, Size: 6}),
+			text.New(duration, props.Text{Top: 9.5, Align: align.Center, Size: 6}),
 		).WithStyle(&props.Cell{BorderType: border.Full, BorderThickness: 0.2})
 		c.Add(&tableBorder{})
 		cols = append(cols, c)
 	}
 	m.AddRows(row.New(15).Add(cols...), row.New(1.5))
+	for _, set := range s.Sets {
+		if set.DurationEstimated {
+			m.AddRows(text.NewAutoRow("~ duration: elapsed time between first and last timestamped rally events; partial files may cover only part of a set.", props.Text{Size: 6}))
+			break
+		}
+	}
 }
 
 func playerTable(m core.Maroto, team Team, sets []SetInfo, teamIndex int) {
@@ -335,8 +358,12 @@ func playerTable(m core.Maroto, team Team, sets []SetInfo, teamIndex int) {
 		}
 		headers = append(headers, label)
 	}
-	headers = append(headers, "Won", "Tot", "Err", "Ace", "Eff%", "Tot", "Err", "Pos%", "Eff%", "Tot", "Err", "Blo", "Kill", "K%", "Eff%", "Pts")
+	headers = append(headers, "Won", "Tot", "Err", "Ace", "Ace%", "Tot", "Err", "Pos%", "Perf%", "Tot", "Err", "Blo", "Kill", "K%", "Eff%", "Pts")
 	m.AddRows(tableRow(widths, headers, shadeHeader, 3.6, 6.6, fontstyle.Normal))
+	peers := make([][]overviewMetric, 0, len(team.Players))
+	for _, p := range team.Players {
+		peers = append(peers, playerOverviewMetrics(p))
+	}
 	index := 0
 	for _, p := range team.Players {
 		played := p.Serve.Total+p.Reception.Total+p.Attack.Total+p.Block.Total+p.Dig.Total+p.Set.Total+p.Freeball.Total > 0
@@ -353,6 +380,7 @@ func playerTable(m core.Maroto, team Team, sets []SetInfo, teamIndex int) {
 		}
 		vals = append(vals, playerValues(p)...)
 		r := tableRow(widths, vals, alternatingShade(index+1), 0, 6.7, fontstyle.Normal)
+		colorOverviewRow(r, 2+n, playerOverviewMetrics(p), peers, playerValues(p), 6.7)
 		for j, set := range sets[:n] {
 			if badge := playerBadge(p, set.Number); badge != nil {
 				r.GetColumns()[j+2].Add(badge)
@@ -361,6 +389,10 @@ func playerTable(m core.Maroto, team Team, sets []SetInfo, teamIndex int) {
 		m.AddRows(r)
 		index++
 	}
+	total := append([]string{"", "Team total"}, make([]string, n)...)
+	totalRow := tableRow(widths, append(total, playerValues(team.Total)...), shadeHeader, 4, 6.7, fontstyle.Bold)
+	colorOverviewRow(totalRow, 2+n, playerOverviewMetrics(team.Total), nil, playerValues(team.Total), 6.7)
+	m.AddRows(totalRow)
 	m.AddRows(row.New(1))
 }
 
@@ -377,7 +409,7 @@ func attackEfficiency(s SkillStats) int {
 
 func playerValues(p Player) []string {
 	s, r, a := p.Serve, p.Reception, p.Attack
-	return []string{count(s.Winners + a.Winners + p.Block.Winners), count(s.Total), count(s.Errors), count(s.Winners), percent(s.Efficiency, s.Total), count(r.Total), count(r.Errors), percent(r.Positive, r.Total), percent(r.Efficiency, r.Total), count(a.Total), count(a.Errors), count(a.Blocked), count(a.Winners), percent(a.Winners, a.Total), percent(attackEfficiency(a), a.Total), count(p.Block.Winners)}
+	return []string{count(s.Winners + a.Winners + p.Block.Winners), count(s.Total), count(s.Errors), count(s.Winners), percent(s.Winners, s.Total), count(r.Total), count(r.Errors), percent(r.Positive, r.Total), percent(r.Perfect, r.Total), count(a.Total), count(a.Errors), count(a.Blocked), count(a.Winners), percent(a.Winners, a.Total), percent(attackEfficiency(a), a.Total), count(p.Block.Winners)}
 }
 
 func setTable(m core.Maroto, team Team, sets []SetInfo) {
@@ -399,15 +431,25 @@ func setTable(m core.Maroto, team Team, sets []SetInfo) {
 	widths = append(widths, 32)
 	groups := []int{180, 45, 150, 155, 198, 240, 32}
 	m.AddRows(tableRow(groups, []string{"Staff", "Set", "Points", "Serve", "Reception", "Attack", "Blo"}, shadeHeader, 3.8, 7, fontstyle.Normal))
-	headers := []string{"", "", "Won", "Ser", "Atk", "Blo", "Op.Err", "Tot", "Err", "Ace", "Eff%", "BP%", "Tot", "Err", "Pos%", "Eff%", "modSO%", "SO%", "Tot", "Err", "Blo", "Kill", "K%", "Eff%", "Pts"}
+	headers := []string{"", "", "Pts", "Ace", "Kill", "Block", "Other", "Tot", "Err", "Ace", "Ace%", "BP%", "Tot", "Err", "Pos%", "Perf%", "RecW%", "SO%", "Tot", "Err", "Blo", "Kill", "K%", "Eff%", "Pts"}
 	m.AddRows(tableRow(widths, headers, shadeHeader, 3.3, 5.8, fontstyle.Normal))
 	total := TeamPeriod{}
+	for _, set := range sets {
+		if p := team.Sets[set.Number]; p != nil {
+			addPeriod(&total, *p)
+		}
+	}
+	var peers [][]overviewMetric
+	for _, set := range sets {
+		if p := team.Sets[set.Number]; p != nil {
+			peers = append(peers, setOverviewMetrics(*p))
+		}
+	}
 	for i, set := range sets {
 		p := team.Sets[set.Number]
 		if p == nil {
 			p = &TeamPeriod{}
 		}
-		addPeriod(&total, *p)
 		staff := ""
 		if i == 0 {
 			staff = "Coach: " + team.Coach
@@ -416,20 +458,24 @@ func setTable(m core.Maroto, team Team, sets []SetInfo) {
 			staff = "Assistant: " + team.Assistant
 		}
 		vals := append([]string{staff, fmt.Sprintf("Set %d", set.Number)}, periodValues(*p)...)
-		m.AddRows(tableRow(widths, vals, alternatingShade(i+1), 0, 5.9, fontstyle.Normal))
+		r := tableRow(widths, vals, alternatingShade(i+1), 0, 5.9, fontstyle.Normal)
+		colorOverviewRow(r, 2, setOverviewMetrics(*p), peers, periodValues(*p), 5.9)
+		m.AddRows(r)
 	}
-	m.AddRows(tableRow(widths, append([]string{"", "Total"}, periodValues(total)...), alternatingShade(len(sets)+1), 3.8, 6, fontstyle.Bold))
+	totalRow := tableRow(widths, append([]string{"", "Total"}, periodValues(total)...), alternatingShade(len(sets)+1), 3.8, 6, fontstyle.Bold)
+	colorOverviewRow(totalRow, 2, setOverviewMetrics(total), nil, periodValues(total), 6)
+	m.AddRows(totalRow)
 	m.AddRows(row.New(1.5))
 }
 
 func periodValues(p TeamPeriod) []string {
 	s, r, a := p.Serve, p.Reception, p.Attack
 	won := s.Winners + a.Winners + p.Block.Winners
-	opponentErrors := "-"
+	otherPoints := "-"
 	if p.PointsFor >= won {
-		opponentErrors = count(p.PointsFor - won)
+		otherPoints = count(p.PointsFor - won)
 	}
-	return []string{count(won), count(s.Winners), count(a.Winners), count(p.Block.Winners), opponentErrors, count(s.Total), count(s.Errors), count(s.Winners), percent(s.Efficiency, s.Total), percent(p.Breakpoints, p.ServeRallies), count(r.Total), count(r.Errors), percent(r.Positive, r.Total), percent(r.Efficiency, r.Total), percent(p.ReceptionWins, p.ReceptionRallies), percent(p.Sideouts, p.ReceiveRallies), count(a.Total), count(a.Errors), count(a.Blocked), count(a.Winners), percent(a.Winners, a.Total), percent(attackEfficiency(a), a.Total), count(p.Block.Winners)}
+	return []string{count(p.PointsFor), count(s.Winners), count(a.Winners), count(p.Block.Winners), otherPoints, count(s.Total), count(s.Errors), count(s.Winners), percent(s.Winners, s.Total), percent(p.Breakpoints, p.ServeRallies), count(r.Total), count(r.Errors), percent(r.Positive, r.Total), percent(r.Perfect, r.Total), percent(p.ReceptionWins, p.ReceptionRallies), percent(p.Sideouts, p.ReceiveRallies), count(a.Total), count(a.Errors), count(a.Blocked), count(a.Winners), percent(a.Winners, a.Total), percent(attackEfficiency(a), a.Total), count(p.Block.Winners)}
 }
 
 func footerTables(m core.Maroto, s *Summary) {
@@ -466,7 +512,7 @@ func footerTables(m core.Maroto, s *Summary) {
 		header = append(header, fmt.Sprintf("P%d", position))
 	}
 	addSeparatedRow(tableRow(allWidths, header, shadeHeader, 3.4, 5.8, fontstyle.Normal), len(rotationWidths[0]), len(rotationWidths[0])+1+len(phaseWidths))
-	metrics := []string{"Pts diff", "N srv", "BP%", "srvEff%", "N rec", "modSO%", "recEff%"}
+	metrics := []string{"Pts diff", "Srv ral", "BP%", "Ace%", "Rec ral", "SO%", "Perf%"}
 	for j, metric := range metrics {
 		values := []string{}
 		for team := range 2 {
@@ -542,9 +588,9 @@ func rotationColumnWidths(order []int) []int {
 
 func legendRows() []core.Row {
 	entries := [][][2]string{
-		{{"BP", "Break point"}, {"Pos%", "Positive +#"}, {"Srv eff%", "Serve efficiency"}, {"n", "Starting position"}},
-		{{"Err", "Errors"}, {"K%", "Attack kill%"}, {"Rec eff%", "Reception efficiency"}, {"n", "Starting setter"}},
-		{{"Blo", "Blocked"}, {"modSO%", "SO% on non-error serves"}, {"L / Set *", "Libero / first serve"}, {"p", "Substituted for player p"}},
+		{{"BP%", "Wins / served rallies"}, {"Pos%", "Reception + and # / total"}, {"Eff%", "(Kills - errors - blocked) / attacks"}, {"n", "Starting position"}},
+		{{"SO%", "Wins / receiving rallies"}, {"Perf%", "Reception # / total"}, {"RecW%", "Wins / rallies with reception"}, {"n", "Starting setter"}},
+		{{"Other", "Points less aces, kills, blocks"}, {"K% / Ace%", "Kills / attacks; aces / serves"}, {"Pts / Won", "Rally points / scored contacts"}, {"p", "Substituted for player p"}},
 	}
 	rows := make([]core.Row, 0, 1+len(entries))
 	rows = append(rows, tableRow(
@@ -564,7 +610,7 @@ func legendRows() []core.Row {
 			}
 			columns = append(columns,
 				label,
-				text.NewCol(185, entry[1], props.Text{Size: 6.7, Top: 0.5, Left: 0.5}),
+				text.NewCol(185, entry[1], props.Text{Size: 5.7, Top: 0.5, Left: 0.5}),
 			)
 		}
 		style := &props.Cell{}
@@ -581,16 +627,16 @@ func rotationValue(p TeamPeriod, metric int) string {
 	case 0:
 		return strconv.Itoa(p.PointsFor - p.PointsAgainst)
 	case 1:
-		return count(p.Serve.Total)
+		return count(p.ServeRallies)
 	case 2:
 		return percent(p.Breakpoints, p.ServeRallies)
 	case 3:
-		return percent(p.Serve.Efficiency, p.Serve.Total)
+		return percent(p.Serve.Winners, p.Serve.Total)
 	case 4:
-		return count(p.Reception.Total)
+		return count(p.ReceiveRallies)
 	case 5:
-		return percent(p.ReceptionWins, p.ReceptionRallies)
+		return percent(p.Sideouts, p.ReceiveRallies)
 	default:
-		return percent(p.Reception.Efficiency, p.Reception.Total)
+		return percent(p.Reception.Perfect, p.Reception.Total)
 	}
 }

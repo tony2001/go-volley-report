@@ -33,7 +33,19 @@ func scoreChart(s *Summary) ([]byte, error) {
 	return scoreChartWithWidth(s, 1)
 }
 
+func scoreChartMaximum(s *Summary) int {
+	maximum := 4
+	for _, score := range s.Scores {
+		maximum = max(maximum, abs(score.Home-score.Away))
+	}
+	return ((maximum + 3) / 4) * 4
+}
+
 func scoreChartWithWidth(s *Summary, widthRatio float64) ([]byte, error) {
+	return scoreChartWithScale(s, widthRatio, scoreChartMaximum(s))
+}
+
+func scoreChartWithScale(s *Summary, widthRatio float64, maximum int) ([]byte, error) {
 	const top, bottom, zero = 25, 435, 235
 	widthRatio = max(0.01, min(1.0, widthRatio))
 	fullRight := chartImageWidth - chartPlotRightPadding
@@ -52,17 +64,10 @@ func scoreChartWithWidth(s *Summary, widthRatio float64) ([]byte, error) {
 		d := font.Drawer{Dst: img, Src: image.NewUniform(color.RGBA{35, 35, 35, 255}), Face: face, Dot: fixed.P(x, y)}
 		d.DrawString(value)
 	}
-	metricLine := func(x, y int, first, second string, firstColor, secondColor color.RGBA) {
-		d := font.Drawer{Dst: img, Src: image.NewUniform(firstColor), Face: face, Dot: fixed.P(x, y)}
-		d.DrawString(first + "   ")
-		d.Src = image.NewUniform(secondColor)
-		d.DrawString(second)
+	metricLine := func(x, y int, first, second string) {
+		label(x, y, first+"   "+second)
 	}
-	maximum := 4
-	for _, score := range s.Scores {
-		maximum = max(maximum, abs(score.Home-score.Away))
-	}
-	maximum = ((maximum + 3) / 4) * 4
+	maximum = max(maximum, scoreChartMaximum(s))
 	scale := 150 / float64(maximum)
 	for tick := -maximum; tick <= maximum; tick += 4 {
 		y := zero - int(float64(tick)*scale)
@@ -111,7 +116,7 @@ func scoreChartWithWidth(s *Summary, widthRatio float64) ([]byte, error) {
 				team:  event.Team, kind: event.Kind,
 			})
 		}
-		label(x+4, chartImageHeight-20, fmt.Sprintf("Set %d", set.Number))
+		label(x+4, chartImageHeight-20, fmt.Sprintf("Set %d | n=%d points", set.Number, len(points)))
 		// Per-set annotations provide context above and below the score-difference area.
 		for team := range 2 {
 			p := s.Teams[team].Sets[set.Number]
@@ -122,16 +127,9 @@ func scoreChartWithWidth(s *Summary, widthRatio float64) ([]byte, error) {
 			if team == 1 {
 				y = chartImageHeight - 110
 			}
-			metricLine(x+6, y, fmt.Sprintf("BP %d/%d", p.Breakpoints, p.ServeRallies), fmt.Sprintf("SO %d/%d", p.Sideouts, p.ReceiveRallies),
-				performanceColor(p.Breakpoints, p.ServeRallies, 0, 0.4, 0.6), performanceColor(p.Sideouts, p.ReceiveRallies, 0, 0.4, 0.6))
-			metricLine(x+6, y+20, fmt.Sprintf("Att %d/%d", p.Attack.Winners, p.Attack.Total), fmt.Sprintf("Ace %d/%d", p.Serve.Winners, p.Serve.Total),
-				performanceColor(p.Attack.Winners, p.Attack.Total, 0, 0.3, 0.6), performanceColor(p.Serve.Winners, p.Serve.Total, 1, 0.4, 0.3))
-			blockOpportunities := 0
-			if opponent := s.Teams[1-team].Sets[set.Number]; opponent != nil {
-				blockOpportunities = opponent.Attack.Total - opponent.Attack.Errors
-			}
-			metricLine(x+6, y+40, fmt.Sprintf("Blk %d/%d", p.Block.Winners, blockOpportunities), fmt.Sprintf("Err %d", p.ChartErrors),
-				performanceColor(p.Block.Winners, blockOpportunities, 1, 0.4, 0.25), performanceColor(p.ChartErrors, p.ErrorOpportunities, -1, 0.4, 0.35))
+			metricLine(x+6, y, fmt.Sprintf("BP %d/%d", p.Breakpoints, p.ServeRallies), fmt.Sprintf("SO %d/%d", p.Sideouts, p.ReceiveRallies))
+			metricLine(x+6, y+20, fmt.Sprintf("Kills %d/%d", p.Attack.Winners, p.Attack.Total), fmt.Sprintf("Aces %d/%d", p.Serve.Winners, p.Serve.Total))
+			label(x+6, y+40, fmt.Sprintf("Block points %d", p.Block.Winners))
 		}
 		for _, timeout := range s.Timeouts {
 			if timeout.Set != set.Number {
@@ -154,6 +152,7 @@ func scoreChartWithWidth(s *Summary, widthRatio float64) ([]byte, error) {
 		}
 		x += setWidth
 	}
+	label(chartPlotLeft, chartImageHeight-3, "Point records in order; not elapsed time")
 	drawLine(img, chartPlotLeft, zero, right, zero, color.RGBA{70, 70, 70, 255})
 	for _, mark := range placeChartMarks(marks, chartPlotLeft, right, top, bottom) {
 		drawChartMark(img, mark.point.X, mark.point.Y, mark.kind)
@@ -212,30 +211,20 @@ func placeChartMarks(marks []chartMark, left, right, top, bottom int) []chartMar
 		if mark.team == 1 {
 			direction = 1
 		}
+		mark.point.X = max(left, min(right, mark.point.X))
 		found := false
-		for vertical := 0; vertical <= bottom-top && !found; vertical += 20 {
+		// Stack colliding symbols vertically. Horizontal movement would
+		// attribute an event to a different point or even a different set.
+		for vertical := 0; vertical <= bottom-top; vertical += 20 {
 			y := mark.point.Y + direction*vertical
-			if y < top+9 || y > bottom-9 {
+			if y < top+9 || y > bottom-9 || chartMarkCollision(mark.point.X, y, placed) {
 				continue
 			}
-			for horizontal := 0; horizontal <= right-left && !found; horizontal += 20 {
-				xOffsets := []int{0}
-				if horizontal > 0 {
-					xOffsets = []int{-horizontal, horizontal}
-				}
-				for _, dx := range xOffsets {
-					x := mark.point.X + dx
-					if x < left+9 || x > right-9 || chartMarkCollision(x, y, placed) {
-						continue
-					}
-					mark.point = image.Pt(x, y)
-					found = true
-					break
-				}
-			}
+			mark.point.Y = y
+			found = true
+			break
 		}
 		if !found {
-			mark.point.X = max(left+9, min(right-9, mark.point.X))
 			mark.point.Y = max(top+9, min(bottom-9, mark.point.Y))
 		}
 		placed = append(placed, mark)

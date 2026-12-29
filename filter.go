@@ -42,14 +42,31 @@ func AnalyzeSets(file *dvw.File, sets []int) (*Summary, error) {
 		return nil, err
 	}
 	var filtered []dvw.ScoutRecord
-	for _, r := range records {
+	rowNumbers := map[int]int{}
+	for i, r := range records {
 		set, _ := strconv.Atoi(r.SetNumber)
 		if selected[set] {
 			filtered = append(filtered, r)
+			rowNumbers[i+1] = len(filtered)
 		}
 	}
 	if err := scout.SetScoutRecords(filtered); err != nil {
 		return nil, err
+	}
+	if section := clone.Section("3VSCOUTCOORDINATES"); section != nil {
+		lines := section.Lines[:0]
+		for _, line := range section.Lines {
+			fields := strings.SplitN(line.Text, ";", 3)
+			if len(fields) != 3 || fields[0] != "1" {
+				continue
+			}
+			index, _ := strconv.Atoi(fields[1])
+			if mapped := rowNumbers[index]; mapped > 0 {
+				line.Text = "1;" + strconv.Itoa(mapped) + ";" + fields[2]
+				lines = append(lines, line)
+			}
+		}
+		section.Lines = lines
 	}
 	if section := clone.Section(dvw.SectionSet); section != nil {
 		for i := range section.Lines {

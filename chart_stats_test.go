@@ -88,3 +88,17 @@ func TestPlaceChartMarksPriorityAndSeparation(t *testing.T) {
 		}
 	}
 }
+
+func TestChartMarksKeepPointPositions(t *testing.T) {
+	t.Parallel()
+	marks := []chartMark{
+		{point: image.Pt(200, 200), team: 0, kind: "ace"},
+		{point: image.Pt(200, 200), team: 0, kind: "error"},
+		{point: image.Pt(200, 200), team: 0, kind: "block"},
+	}
+	for _, mark := range placeChartMarks(marks, 90, 1890, 25, 435) {
+		if mark.point.X != 200 {
+			t.Fatalf("event moved to another point: %+v", mark)
+		}
+	}
+}

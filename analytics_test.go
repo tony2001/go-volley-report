@@ -1,6 +1,7 @@
 package volleyreport
 
 import (
+	"os"
 	"testing"
 
 	dvw "github.com/tony2001/godvw"
@@ -266,5 +267,176 @@ func TestGodvwScoutSemantics(t *testing.T) {
 	outgoing, incoming, ok := code.SubstitutionPlayers()
 	if !code.Substitution || !ok || outgoing != 1 || incoming != 2 {
 		t.Fatalf("substitution fields = %d, %d, %t; want 1, 2, true", outgoing, incoming, ok)
+	}
+}
+
+func TestAddPeriodAllSkills(t *testing.T) {
+	t.Parallel()
+	p := Player{}
+	for _, code := range []string{"*01SQ-", "*01RH!", "*01AH/", "*01BH+", "*01DH#", "*01EH=", "*01FH+"} {
+		contact, err := dvw.ParseScoutCode(code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		countContact(&p, contact)
+	}
+	var total TeamPeriod
+	addPeriod(&total, TeamPeriod{Player: p})
+	addPeriod(&total, TeamPeriod{Player: p})
+	for i, skill := range allSkills(total.Player) {
+		want := allSkills(p)[i].stats
+		if skill.stats.Total != 2 {
+			t.Errorf("%s total = %d, want 2", skill.name, skill.stats.Total)
+		}
+		for grade, n := range want.Evaluations {
+			if got := skill.stats.Evaluations[grade]; got != 2*n {
+				t.Errorf("%s grade %d = %d, want %d", skill.name, grade, got, 2*n)
+			}
+		}
+	}
+}
+
+func TestAnalyzeEstimatedSetDuration(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, recorded, want string
+		times                []string
+		estimated            bool
+	}{
+		{name: "elapsed", times: []string{"20.00.00", "20.10.00", "20.20.30"}, want: "20.5", estimated: true},
+		{name: "recorded duration preferred", recorded: "23", times: []string{"20.00.00", "20.20.30"}, want: "23"},
+		{name: "midnight", times: []string{"23.55.00", "00.15.30"}, want: "20.5", estimated: true},
+		{name: "missing timestamps", times: []string{"", ""}},
+		{name: "one timestamp", times: []string{"20.00.00", ""}},
+		{name: "identical timestamps", times: []string{"20.00.00", "20.00.00"}},
+		{name: "out of order contacts", times: []string{"20.10.00", "20.05.00", "20.20.00"}, want: "15.0", estimated: true},
+		{name: "out of order across midnight", times: []string{"00.01.00", "23.59.00", "00.02.00"}, want: "3.0", estimated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := dvw.NewFile()
+			f.Section(dvw.SectionTeams).Lines = []dvw.Line{{Text: "1;Home;"}, {Text: "2;Away;"}}
+			f.Section(dvw.SectionSet).Lines = []dvw.Line{{Text: "True;;;;1-0;" + tc.recorded + ";"}}
+			var records []dvw.ScoutRecord
+			for i, stamp := range tc.times {
+				code := "*01AH+"
+				if i == 0 {
+					code = "*01SQ+"
+				} else if i == len(tc.times)-1 {
+					code = "*p01:00"
+				}
+				records = append(records, dvw.ScoutRecord{Code: code, SetNumber: "1", Time: stamp})
+			}
+			// Setup/lineup timestamps must not extend the rally interval.
+			records = append(records, dvw.ScoutRecord{Code: "**1set", SetNumber: "1", Time: "22.00.00"})
+			// Another set must not extend this set's duration.
+			records = append(records, dvw.ScoutRecord{Code: "*01SQ+", SetNumber: "2", Time: "22.30.00"})
+			if err := f.Section(dvw.SectionScout).SetScoutRecords(records); err != nil {
+				t.Fatal(err)
+			}
+			summary, err := Analyze(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			set := summary.Sets[0]
+			if set.Duration != tc.want || set.DurationEstimated != tc.estimated {
+				t.Fatalf("duration = %q (estimated %t), want %q (estimated %t)", set.Duration, set.DurationEstimated, tc.want, tc.estimated)
+			}
+			if summary.Sets[1].Duration != "" {
+				t.Fatal("duration leaked into another set")
+			}
+		})
+	}
+}
+
+func TestEstimatedDurationWithRealScoutingTimestamps(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("testdata/mlafin_braslovce_nkbm.dvw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err = decodeInput(data, EncodingWindows1250)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := dvw.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Force timestamp inference; this fixture contains out-of-order contacts.
+	file.Section(dvw.SectionSet).Lines = nil
+	summary, err := Analyze(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summary.Sets) != 3 {
+		t.Fatalf("got %d sets, want 3", len(summary.Sets))
+	}
+	for _, set := range summary.Sets {
+		if set.Duration == "" || !set.DurationEstimated {
+			t.Errorf("missing estimated duration for set %d", set.Number)
+		}
+	}
+}
+
+func TestAnalyzeVideoSetDuration(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, first, last, lastFile, recorded, want string
+	}{
+		{name: "video only", first: "166", last: "1783", lastFile: "1", want: "26.9"},
+		{name: "decimal seconds", first: "0.5", last: "90.5", lastFile: "1", want: "1.5"},
+		{name: "different video files", first: "166", last: "1783", lastFile: "2"},
+		{name: "identical video timestamps", first: "10", last: "10", lastFile: "1"},
+		{name: "missing video timestamp", first: "10", lastFile: "1"},
+		{name: "invalid video timestamp", first: "NaN", last: "Infinity", lastFile: "1"},
+		{name: "recorded duration preferred", first: "166", last: "1783", lastFile: "1", recorded: "28", want: "28"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := dvw.NewFile()
+			f.Section(dvw.SectionTeams).Lines = []dvw.Line{{Text: "1;Home;"}, {Text: "2;Away;"}}
+			f.Section(dvw.SectionSet).Lines = []dvw.Line{{Text: "True;;;;1-0;" + tc.recorded + ";"}}
+			records := []dvw.ScoutRecord{
+				{Code: "*01SQ+", SetNumber: "1", VideoFileNumber: "1", VideoTime: tc.first},
+				{Code: "*p01:00", SetNumber: "1", VideoFileNumber: tc.lastFile, VideoTime: tc.last},
+			}
+			if err := f.Section(dvw.SectionScout).SetScoutRecords(records); err != nil {
+				t.Fatal(err)
+			}
+			summary, err := Analyze(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			set := summary.Sets[0]
+			if set.Duration != tc.want || set.DurationEstimated != (tc.want != "" && tc.recorded == "") {
+				t.Fatalf("unexpected duration: %+v, want %q", set, tc.want)
+			}
+		})
+	}
+}
+
+func TestRallyWinner(t *testing.T) {
+	t.Parallel()
+	before := Score{Home: 8, Away: 7}
+	for _, tc := range []struct {
+		name     string
+		after    Score
+		team     int
+		complete bool
+	}{
+		{"home point", Score{Home: 9, Away: 7}, 0, true},
+		{"away point", Score{Home: 8, Away: 8}, 1, true},
+		{"unchanged", before, 0, false},
+		{"jump", Score{Home: 10, Away: 7}, 0, false},
+		{"correction", Score{Home: 7, Away: 7}, 0, false},
+		{"mixed correction", Score{Home: 10, Away: 6}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			team, complete := rallyWinner(before, tc.after)
+			if team != tc.team || complete != tc.complete {
+				t.Fatalf("got (%d,%t), want (%d,%t)", team, complete, tc.team, tc.complete)
+			}
+		})
 	}
 }

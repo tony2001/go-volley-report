@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image/color"
 	"image/png"
+	"math"
 	"os/exec"
 	"slices"
 	"strings"
@@ -459,9 +460,9 @@ func TestPlayerDirectionPages(t *testing.T) {
 			if err := WritePDFWithReport(&output, s, kind); err != nil {
 				t.Fatal(err)
 			}
-			wantPages := 5
+			wantPages := 10
 			if kind == ReportExtended {
-				wantPages = 7
+				wantPages = 15
 			}
 			if got := pdfPageCount(output.Bytes()); got != wantPages {
 				t.Fatalf("got %d pages, want %d", got, wantPages)
@@ -471,6 +472,11 @@ func TestPlayerDirectionPages(t *testing.T) {
 			content, err := cmd.Output()
 			if err != nil {
 				t.Fatal(err)
+			}
+			for _, required := range []string{"Player skill comparison", "Skill strengths and training review", "Small sample", "No actions", "Good and risk definitions"} {
+				if !strings.Contains(string(content), required) {
+					t.Fatalf("missing coaching content %q", required)
+				}
 			}
 			directionPages := 0
 			for page := range strings.SplitSeq(string(content), "\f") {
@@ -482,9 +488,9 @@ func TestPlayerDirectionPages(t *testing.T) {
 				if strings.Contains(text, "#8") || !strings.Contains(text, "Report scope: sets [1]") {
 					t.Fatalf("wrong player or scope: %s", text)
 				}
-				want := []string{"2/2 directions; 0 missing coordinates", "0/0 directions; 0 missing coordinates"}
-				if strings.Contains(text, "Home") {
-					want = []string{"1/2 directions; 1 missing coordinates", "1/1 directions; 0 missing coordinates"}
+				want := []string{"n=2: 2 arrows; 0 start-only; 0 end-only; 0 unlocated", "n=0: 0 arrows; 0 start-only; 0 end-only; 0 unlocated"}
+				if strings.Contains(text, "Home | #7") {
+					want = []string{"n=2: 1 arrows; 1 start-only; 0 end-only; 0 unlocated", "n=1: 1 arrows; 0 start-only; 0 end-only; 0 unlocated"}
 				}
 				for _, coverage := range want {
 					if !strings.Contains(text, coverage) {
@@ -494,6 +500,207 @@ func TestPlayerDirectionPages(t *testing.T) {
 			}
 			if directionPages != 2 {
 				t.Fatalf("got %d direction pages, want 2", directionPages)
+			}
+		})
+	}
+}
+
+func TestAllActionsInReports(t *testing.T) {
+	t.Parallel()
+	tool, err := exec.LookPath("pdftotext")
+	if err != nil {
+		t.Skip("pdftotext is unavailable")
+	}
+	f := dvw.NewFile()
+	f.Section(dvw.SectionTeams).Lines = []dvw.Line{{Text: "1;Home;"}, {Text: "2;Away;"}}
+	var records []dvw.ScoutRecord
+	for _, code := range []string{"*01SQ-", "*01RH!", "*01AH+", "*01BH!", "*01DH-", "*01EH!", "*01FH-", "*$$DH+", "*01AH?"} {
+		records = append(records, dvw.ScoutRecord{Code: code, SetNumber: "1"})
+	}
+	if err := f.Section(dvw.SectionScout).SetScoutRecords(records); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := Analyze(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, report := range []Report{ReportDefault, ReportExtended, ReportPlayers} {
+		t.Run(string(report), func(t *testing.T) {
+			t.Parallel()
+			var pdf bytes.Buffer
+			if err := WritePDFWithReport(&pdf, summary, report); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(tool, "-raw", "-", "-")
+			cmd.Stdin = &pdf
+			output, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			content := strings.Join(strings.Fields(string(output)), " ")
+			for _, label := range []string{"Serve", "Reception", "Attack", "Block", "Dig", "Set", "Freeball", "Ungraded", "No opponent attack", "Blocked for reattack", "Invasion", "Perfect dig", "Poor set", "High set only"} {
+				if !strings.Contains(content, label) {
+					t.Errorf("missing %q in PDF", label)
+				}
+			}
+			for _, oldLabel := range []string{"Skill / evaluation", "see team breakdowns", "Serve: / opponent", "= / - ! + #"} {
+				if strings.Contains(content, oldLabel) {
+					t.Errorf("obsolete code table or legend %q in PDF", oldLabel)
+				}
+			}
+			if report != ReportPlayers {
+				for _, label := range []string{"Unknown player", "All actions by player", "Breakpoint (serving)", "Sideout (receiving)"} {
+					if !strings.Contains(content, label) {
+						t.Errorf("missing %q in PDF", label)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestExtendedCourtPoints(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, value string
+		start, end  *CourtPoint
+	}{
+		{name: "outside grid", value: `{"start":{"x":6.3,"y":-4},"end":{"x":12,"y":25}}`, start: &CourtPoint{65.5, 108.5}, end: &CourtPoint{9.5 + 12.0/9*80, -22}},
+		{name: "start only", value: `{"start":{"x":0,"y":18}}`, start: &CourtPoint{9.5, 9.5}},
+		{name: "incomplete point", value: `{"start":{"x":1}}`},
+		{name: "malformed extension", value: `{`},
+		{name: "non-JSON payload", value: `vscout:2:{"start":{"x":0,"y":0}}`},
+		{name: "unrelated reserved field", value: `other`},
+		{name: "nonfinite point", value: `{"start":{"x":1e309,"y":0}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			start, end := extendedCourtPoints(tc.value)
+			for label, pair := range map[string][2]*CourtPoint{"start": {start, tc.start}, "end": {end, tc.end}} {
+				got, want := pair[0], pair[1]
+				if got == nil || want == nil {
+					if got != want {
+						t.Errorf("%s: got %v, want %v", label, got, want)
+					}
+					continue
+				}
+				if math.Abs(got.X-want.X) > 1e-9 || math.Abs(got.Y-want.Y) > 1e-9 {
+					t.Errorf("%s: got %+v, want %+v", label, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestExtendedCourtLocationsAfterSetFilter(t *testing.T) {
+	t.Parallel()
+	file := analysisFixture(t)
+	records, err := file.Section(dvw.SectionScout).ScoutRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	records[8].StartCoordinate = ""
+	records[8].EndCoordinate = "7030"
+	file.AddSection("3VSCOUTCOORDINATES").Lines = []dvw.Line{{Text: `1;9;{"start":{"x":6.3,"y":-4},"end":{"x":0,"y":0}}`}}
+	if err := file.Section(dvw.SectionScout).SetScoutRecords(records); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := AnalyzeSets(file, []int{2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := summary.Locations[0]
+	if first.Start == nil || math.Abs(first.Start.Y-108.5) > 1e-9 {
+		t.Fatalf("extended start lost: %+v", first.Start)
+	}
+	if first.End == nil || first.End.X != 29 || first.End.Y != 70 {
+		t.Fatalf("standard endpoint must retain priority: %+v", first.End)
+	}
+}
+
+func TestCourtChartFitsExtendedPositions(t *testing.T) {
+	t.Parallel()
+	data, err := courtChart([]LocatedContact{{Start: &CourtPoint{-90, -140}, End: &CourtPoint{180, 240}, Evaluation: "#"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shade := courtOutcomeColor("#")
+	colored := 0
+	for y := 0; y < img.Bounds().Dy(); y++ {
+		for x := 0; x < img.Bounds().Dx(); x++ {
+			if color.RGBAModel.Convert(img.At(x, y)).(color.RGBA) != shade {
+				continue
+			}
+			colored++
+			if x < 4 || x >= 316 || y < 4 || y >= 576 {
+				t.Fatalf("extended direction clipped at %d,%d", x, y)
+			}
+		}
+	}
+	if colored < 50 {
+		t.Fatalf("extended direction missing: %d colored pixels", colored)
+	}
+}
+
+func TestCourtChartPartialLocations(t *testing.T) {
+	t.Parallel()
+	start, end := &CourtPoint{49.5, 36.5}, &CourtPoint{49.5, 65}
+	contacts := []LocatedContact{
+		{Start: start, Evaluation: "+"},
+		{End: end, Evaluation: "="},
+		{},
+	}
+	coverage := countLocations(append(contacts, LocatedContact{Start: start, End: end}))
+	if coverage != (locationCoverage{Complete: 1, StartOnly: 1, EndOnly: 1, Unlocated: 1}) {
+		t.Fatalf("coverage excludes a location category: %+v", coverage)
+	}
+	data, err := courtChart(contacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		x, y int
+		want color.RGBA
+	}{
+		{160, 362, courtOutcomeColor("+")},
+		{156, 362, courtOutcomeColor("+")},
+		{156, 206, courtOutcomeColor("=")},
+		{160, 210, color.RGBA{248, 250, 252, 255}},
+		// No direction is invented between these unrelated known points.
+		{160, 320, color.RGBA{248, 250, 252, 255}},
+	} {
+		if got := color.RGBAModel.Convert(img.At(check.x, check.y)).(color.RGBA); got != check.want {
+			t.Errorf("pixel %d,%d = %v, want %v", check.x, check.y, got, check.want)
+		}
+	}
+	if contacts[0].End != nil || contacts[1].Start != nil {
+		t.Fatal("drawing fabricated missing coordinates")
+	}
+}
+
+func TestCourtOutcomeColorsRespectSkillAndUngradedContacts(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		contact LocatedContact
+		want    color.RGBA
+	}{
+		{name: "blocked attack", contact: LocatedContact{Skill: "A", Evaluation: "/"}, want: courtOutcomeColor("=")},
+		{name: "positive serve", contact: LocatedContact{Skill: "S", Evaluation: "/"}, want: courtOutcomeColor("+")},
+		{name: "ungraded", contact: LocatedContact{Skill: "A", Evaluation: "~"}, want: color.RGBA{115, 115, 115, 255}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := courtContactColor(tc.contact); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
 	}
