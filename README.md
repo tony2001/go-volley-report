@@ -35,7 +35,9 @@ Use `-report rotations`, `players`, `court`, or `setter` for focused reports.
 - `rotations`: points won and lost, sideouts and breakpoints by team, set,
   and setter position. Each rate includes its numerator and denominator.
   Unknown positions appear as `?`.
-- `players`: individual player pages without the match summary.
+- `players`: individual player pages without the match summary. Players with
+  complete locations also get a page with serve and attack direction charts.
+  The `extended` report includes these direction pages too.
 - `court`: serve and attack arrows, results, start/end zone counts, and
   location coverage. Missing coordinates are not plotted. Each direction
   rotates to put its start in the lower half. Plots retain the space outside
@@ -50,7 +52,8 @@ The Go API accepts `Options.Sets` to select sets. `AnalyzeSets` applies the
 same filter to an existing godvw file without changing it. An empty set list
 includes all sets. Set filters retain original match-result metadata and add
 a scope note. `Summary.Locations`, `Distribution`, and `RotationPeriods`
-also support application previews. Focused PDFs include input diagnostics.
+also support application previews. Input diagnostics remain available in
+`Summary.Warnings` and CLI output; all PDF layouts omit them.
 
 These reports use recorded contacts and outcomes. They do not claim numerical
 parity with DataVolley attack-phase classification.

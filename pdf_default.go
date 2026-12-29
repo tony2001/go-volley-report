@@ -99,9 +99,6 @@ func writeReportPDF(w io.Writer, summary *Summary, chartsOnSeparatePage bool) er
 		m.AddRows(row.New(4))
 	}
 	footerTables(m, summary)
-	if len(summary.Warnings) > 0 {
-		m.AddRows(text.NewAutoRow(fmt.Sprintf("Data diagnostics: %d; see command output. Unknown-player contacts count in team totals.", len(summary.Warnings)), props.Text{Size: 5.5, Top: 1}))
-	}
 	if chartsOnSeparatePage {
 		m.AddRows(legendRows()...)
 		if err := addSetChartPage(m, summary); err != nil {

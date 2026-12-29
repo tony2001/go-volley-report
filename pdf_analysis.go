@@ -62,12 +62,6 @@ func writeAnalysisPDF(w io.Writer, summary *Summary, report Report) error {
 	default:
 		return fmt.Errorf("unsupported report %q", report)
 	}
-	if len(summary.Warnings) > 0 {
-		m.AddRows(row.New(3), text.NewAutoRow("Data notes", props.Text{Style: fontstyle.Bold}))
-		for _, warning := range summary.Warnings {
-			m.AddRows(text.NewAutoRow(warning, props.Text{Size: 8}))
-		}
-	}
 	doc, err := m.Generate()
 	if err != nil {
 		return fmt.Errorf("generate %s PDF: %w", report, err)
@@ -209,10 +203,12 @@ func addCourtPages(m core.Maroto, s *Summary) error {
 			rows := []core.Row{
 				text.NewAutoRow(s.Teams[team].Name+" - "+name, props.Text{Size: 14, Style: fontstyle.Bold}),
 				text.NewAutoRow(fmt.Sprintf("%d contacts; %d complete directions; %d without both coordinates.", len(contacts), plotted, len(contacts)-plotted), props.Text{Size: 9}),
-				text.NewAutoRow("Starts face upward. Coordinates rotate 180 degrees when the start is in the upper half. Green = winner, red = error, blue = other. Circle = start; arrow = end.", props.Text{Size: 8}),
+			}
+			rows = append(rows, courtDirectionLegendRows()...)
+			rows = append(rows,
 				pdfimage.NewFromBytesRow(130, img, extension.Png),
 				tableRow([]int{500, 500}, []string{"Start zone -> end zone", "Contacts"}, shadeHeader, 6, 9, fontstyle.Normal),
-			}
+			)
 			keys := make([]string, 0, len(zones))
 			for key := range zones {
 				keys = append(keys, key)
@@ -226,6 +222,41 @@ func addCourtPages(m core.Maroto, s *Summary) error {
 		}
 	}
 	return nil
+}
+
+func courtDirectionLegendRows() []core.Row {
+	columns := make([]core.Col, 0, 7)
+	for _, entry := range []struct {
+		name, meaning, evaluation string
+	}{
+		{"Green", "= winner", "#"},
+		{"Red", "= error", "="},
+		{"Blue", "= other", ""},
+	} {
+		shade := courtOutcomeColor(entry.evaluation)
+		columns = append(columns,
+			text.NewCol(70, entry.name, props.Text{Size: 8, Style: fontstyle.Bold, Color: &props.Color{
+				Red: int(shade.R), Green: int(shade.G), Blue: int(shade.B),
+			}}),
+			text.NewCol(130, entry.meaning, props.Text{Size: 8}),
+		)
+	}
+	columns = append(columns, text.NewCol(400, "Circle = start; arrow = end.", props.Text{Size: 8}))
+	return []core.Row{
+		text.NewAutoRow("Starts face upward. Coordinates rotate 180 degrees when the start is in the upper half.", props.Text{Size: 8}),
+		row.New(4).Add(columns...),
+	}
+}
+
+func courtOutcomeColor(evaluation string) color.RGBA {
+	switch evaluation {
+	case "#":
+		return color.RGBA{25, 140, 80, 255}
+	case "=":
+		return color.RGBA{195, 50, 50, 255}
+	default:
+		return color.RGBA{50, 105, 170, 255}
+	}
 }
 
 func courtChart(contacts []LocatedContact) ([]byte, error) {
@@ -254,15 +285,7 @@ func courtChart(contacts []LocatedContact) ([]byte, error) {
 		}
 		sx, sy := courtPixel(start)
 		ex, ey := courtPixel(end)
-		shade := color.RGBA{50, 105, 170, 255}
-		switch c.Evaluation {
-		case "#":
-			shade = color.RGBA{25, 140, 80, 255}
-		case "=":
-			shade = color.RGBA{195, 50, 50, 255}
-		default:
-			// Other evaluations retain the neutral color.
-		}
+		shade := courtOutcomeColor(c.Evaluation)
 		line(sx, sy, ex, ey, shade)
 		for i := range 24 {
 			angle := float64(i) * math.Pi / 12

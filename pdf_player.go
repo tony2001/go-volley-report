@@ -31,7 +31,12 @@ type playerSkill struct {
 }
 
 func addPlayerPages(m core.Maroto, summary *Summary) error {
-	for _, team := range &summary.Teams {
+	locations := map[[2]int][]LocatedContact{}
+	for _, contact := range summary.Locations {
+		key := [2]int{contact.Team, contact.Player}
+		locations[key] = append(locations[key], contact)
+	}
+	for teamIndex, team := range &summary.Teams {
 		for _, player := range team.Players {
 			rows, err := playerPageRows(team.Name, player, summary.Sets)
 			if err != nil {
@@ -39,9 +44,60 @@ func addPlayerPages(m core.Maroto, summary *Summary) error {
 			}
 			rows = append(reportScopeRows(summary), rows...)
 			m.AddPages(page.New().Add(rows...))
+			rows, err = playerDirectionRows(team.Name, player, locations[[2]int{teamIndex, player.Number}])
+			if err != nil {
+				return fmt.Errorf("%s #%d directions: %w", team.Name, player.Number, err)
+			}
+			if len(rows) > 0 {
+				rows = append(reportScopeRows(summary), rows...)
+				m.AddPages(page.New().Add(rows...))
+			}
 		}
 	}
 	return nil
+}
+
+func playerDirectionRows(teamName string, player Player, contacts []LocatedContact) ([]core.Row, error) {
+	var skills [2][]LocatedContact
+	var plotted [2]int
+	for _, contact := range contacts {
+		index := 0
+		switch contact.Skill {
+		case "S":
+		case "A":
+			index = 1
+		default:
+			continue
+		}
+		skills[index] = append(skills[index], contact)
+		if contact.Start != nil && contact.End != nil {
+			plotted[index]++
+		}
+	}
+	if plotted[0]+plotted[1] == 0 {
+		return nil, nil
+	}
+	images := make([]core.Col, len(skills))
+	coverage := make([]string, len(skills))
+	for i, contacts := range skills {
+		data, err := courtChart(contacts)
+		if err != nil {
+			return nil, err
+		}
+		images[i] = pdfimage.NewFromBytesCol(500, data, extension.Png, props.Rect{
+			Percent: 75, Center: true, JustReferenceWidth: true,
+		})
+		coverage[i] = fmt.Sprintf("%d/%d directions; %d missing coordinates", plotted[i], len(contacts), len(contacts)-plotted[i])
+	}
+	rows := make([]core.Row, 0, 7)
+	rows = append(rows,
+		tableRow([]int{1000}, []string{fmt.Sprintf("%s  |  #%d %s - Directions", teamName, player.Number, player.Name)}, shadeHeader, 7, 10, fontstyle.Bold),
+		row.New(3),
+		tableRow([]int{500, 500}, []string{"Serve", "Attack"}, shadeHeader, 6, 9, fontstyle.Bold),
+		tableRow([]int{500, 500}, coverage, shadePlain, 6, 8, fontstyle.Normal),
+		row.New(145).Add(images...),
+	)
+	return append(rows, courtDirectionLegendRows()...), nil
 }
 
 func playerDetailRows(player Player, sets []SetInfo) []core.Row {

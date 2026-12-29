@@ -195,6 +195,10 @@ func TestFilteredPDFScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.Warnings = append(s.Warnings,
+		"Row 1349: unknown player; included in team totals only",
+		"Row 1350: unsupported evaluation; counted as a neutral contact",
+	)
 	for _, report := range []Report{ReportDefault, ReportExtended, ReportRotations, ReportPlayers, ReportCourt, ReportSetter} {
 		t.Run(string(report), func(t *testing.T) {
 			t.Parallel()
@@ -211,6 +215,11 @@ func TestFilteredPDFScope(t *testing.T) {
 			text := strings.Join(strings.Fields(string(content)), " ")
 			if !strings.Contains(text, "Report scope: sets [2]. Match result metadata can include other sets.") {
 				t.Fatalf("PDF is missing the set scope: %s", text)
+			}
+			for _, diagnostic := range append([]string{"Data notes", "Data diagnostics:"}, s.Warnings...) {
+				if strings.Contains(text, diagnostic) {
+					t.Fatalf("PDF includes input diagnostics: %s", text)
+				}
 			}
 		})
 	}
@@ -417,5 +426,75 @@ func TestSetterPDFShares(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Fatalf("missing attacker rows: %v\n%s", want, content)
+	}
+}
+
+func TestPlayerDirectionPages(t *testing.T) {
+	t.Parallel()
+	tool, err := exec.LookPath("pdftotext")
+	if err != nil {
+		t.Skip("pdftotext is unavailable")
+	}
+	f := analysisFixture(t)
+	rows := []dvw.ScoutRecord{
+		{Code: "*07SQ+", SetNumber: "1", StartCoordinate: "1067", EndCoordinate: "7724"},
+		{Code: "*07SQ+", SetNumber: "1", StartCoordinate: "1067"},
+		{Code: "*07AH#", SetNumber: "1", StartCoordinate: "4450", EndCoordinate: "8118"},
+		{Code: "a07SQ+", SetNumber: "1", StartCoordinate: "1067", EndCoordinate: "7724"},
+		{Code: "a07SQ#", SetNumber: "1", StartCoordinate: "1067", EndCoordinate: "7724"},
+		{Code: "*08AH#", SetNumber: "1"},
+		{Code: "*07SQ#", SetNumber: "2", StartCoordinate: "1067", EndCoordinate: "7724"},
+	}
+	if err := f.Section(dvw.SectionScout).SetScoutRecords(rows); err != nil {
+		t.Fatal(err)
+	}
+	s, err := AnalyzeSets(f, []int{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []Report{ReportPlayers, ReportExtended} {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			var output bytes.Buffer
+			if err := WritePDFWithReport(&output, s, kind); err != nil {
+				t.Fatal(err)
+			}
+			wantPages := 5
+			if kind == ReportExtended {
+				wantPages = 7
+			}
+			if got := pdfPageCount(output.Bytes()); got != wantPages {
+				t.Fatalf("got %d pages, want %d", got, wantPages)
+			}
+			cmd := exec.Command(tool, "-layout", "-", "-")
+			cmd.Stdin = &output
+			content, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			directionPages := 0
+			for page := range strings.SplitSeq(string(content), "\f") {
+				text := strings.Join(strings.Fields(page), " ")
+				if !strings.Contains(text, "- Directions") {
+					continue
+				}
+				directionPages++
+				if strings.Contains(text, "#8") || !strings.Contains(text, "Report scope: sets [1]") {
+					t.Fatalf("wrong player or scope: %s", text)
+				}
+				want := []string{"2/2 directions; 0 missing coordinates", "0/0 directions; 0 missing coordinates"}
+				if strings.Contains(text, "Home") {
+					want = []string{"1/2 directions; 1 missing coordinates", "1/1 directions; 0 missing coordinates"}
+				}
+				for _, coverage := range want {
+					if !strings.Contains(text, coverage) {
+						t.Fatalf("missing coverage %q: %s", coverage, text)
+					}
+				}
+			}
+			if directionPages != 2 {
+				t.Fatalf("got %d direction pages, want 2", directionPages)
+			}
+		})
 	}
 }
