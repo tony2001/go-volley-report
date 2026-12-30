@@ -33,7 +33,7 @@ func addPlayerPages(m core.Maroto, summary *Summary) error {
 			if len(summary.Sets) > 0 {
 				details := []core.Row{
 					tableRow([]int{1000}, []string{fmt.Sprintf("%s | #%d %s | Set and rally details", team.Name, player.Number, player.Name)}, shadeHeader, 7, 10, fontstyle.Bold),
-					text.NewAutoRow(period, props.Text{Size: 7}),
+					text.NewAutoRow(period, props.Text{Size: 7, Top: 1.5, Bottom: .5}),
 					row.New(2),
 				}
 				details = append(details, playerSetRows(player, summary.Sets)...)
@@ -89,7 +89,7 @@ func playerDirectionRows(teamName string, player Player, contacts []LocatedConta
 	rows := make([]core.Row, 0, 7)
 	rows = append(rows,
 		tableRow([]int{1000}, []string{fmt.Sprintf("%s  |  #%d %s - Directions", teamName, player.Number, player.Name)}, shadeHeader, 7, 10, fontstyle.Bold),
-		text.NewAutoRow(period, props.Text{Size: 7}),
+		text.NewAutoRow(period, props.Text{Size: 7, Top: 1.5, Bottom: .5}),
 		row.New(2),
 		tableRow([]int{500, 500}, []string{"Serve", "Attack"}, shadeHeader, 6, 9, fontstyle.Bold),
 		tableRow([]int{500, 500}, coverage, shadePlain, 7, 7, fontstyle.Normal),
@@ -190,7 +190,7 @@ func rallyTableRow(widths []int, label string, stats RallyStats, shade rowShade)
 func playerPageRows(team Team, player Player, period string, highlights [][]*props.Color) []core.Row {
 	rows := []core.Row{
 		tableRow([]int{1000}, []string{fmt.Sprintf("%s  |  #%d %s", team.Name, player.Number, player.Name)}, shadeHeader, 7, 10, fontstyle.Bold),
-		text.NewAutoRow(period, props.Text{Size: 7}),
+		text.NewAutoRow(period, props.Text{Size: 7, Top: 1.5, Bottom: .5}),
 		row.New(2),
 	}
 	role := "Player"

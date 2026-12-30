@@ -159,7 +159,7 @@ func (c *skillCard) Render(provider core.Provider, cell *entity.Cell) {
 }
 
 func teamActionRows(team Team) []core.Row {
-	rows := []core.Row{tableRow([]int{1000}, []string{team.Name + " | All actions by player"}, shadeHeader, 7, 10, fontstyle.Bold)}
+	rows := []core.Row{tableRow([]int{1000}, []string{team.Name + " | All actions by player"}, shadeHeader, 7, 10, fontstyle.Bold), row.New(2)}
 	rows = append(rows, legendRows()...)
 	rows = append(rows, row.New(2))
 	rows = append(rows, text.NewAutoRow("Outcome highlights compare named players: green = best count; red = worst; ties share highlights. Contacts, intermediate outcomes, ungraded and equal columns stay neutral. Requires 80% grading. Counts depend on opportunities.", props.Text{Size: 7}), row.New(2))

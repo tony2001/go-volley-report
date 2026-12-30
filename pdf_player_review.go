@@ -33,7 +33,7 @@ func addPlayerReviewPages(m core.Maroto, summary *Summary, teamIndex int, player
 	for first := 0; first < len(actions); first += perPage {
 		rows := []core.Row{
 			tableRow([]int{1000}, []string{fmt.Sprintf("%s | #%d %s | Errors and blocked attacks", summary.Teams[teamIndex].Name, player.Number, player.Name)}, shadeHeader, 7, 10, fontstyle.Bold),
-			text.NewAutoRow(reportPeriod(summary), props.Text{Size: 7}), row.New(2),
+			text.NewAutoRow(reportPeriod(summary), props.Text{Size: 7, Top: 1.5, Bottom: .5}), row.New(2),
 			text.NewAutoRow(fmt.Sprintf("Review actions: %d. Rally number = home + away points; parentheses show the end score, home-away. Video time is the action's source timestamp. Blocked attacks are listed separately from errors.", len(actions)), props.Text{Size: 8}), row.New(3),
 		}
 		rows = append(rows, reportScopeRows(summary)...)

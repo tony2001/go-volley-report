@@ -124,7 +124,7 @@ func addComparisonPage(m core.Maroto, s *Summary) {
 		rows = append(rows, r)
 	}
 	rows = append(rows, row.New(2),
-		text.NewAutoRow("One bar = one team's pooled rate. Every eligible contact or rally has equal weight; this is not an average of set percentages.", props.Text{Size: 7}),
+		text.NewAutoRow("One bar = one team's pooled rate. Every eligible contact or rally has equal weight; this is not an average of set percentages.", props.Text{Size: 7, Bottom: .75}),
 		text.NewAutoRow("Descriptive match rates. Sampling uncertainty is not estimated; contacts within rallies may be dependent.", props.Text{Size: 7}),
 		row.New(3),
 	)
@@ -143,8 +143,8 @@ func addComparisonPage(m core.Maroto, s *Summary) {
 	}
 	rows = append(rows,
 		row.New(2),
-		text.NewAutoRow("Skill denominators include ungraded contacts. Their outcomes are unknown; grade coverage limits performance comparisons.", props.Text{Size: 7}),
-		text.NewAutoRow("Rally rates require a completed single-point rally and a recorded serve. Score jumps and unfinished rallies are excluded.", props.Text{Size: 7}),
+		text.NewAutoRow("Skill denominators include ungraded contacts. Their outcomes are unknown; grade coverage limits performance comparisons.", props.Text{Size: 7, Bottom: .75}),
+		text.NewAutoRow("Rally rates require a completed single-point rally and a recorded serve. Score jumps and unfinished rallies are excluded.", props.Text{Size: 7, Bottom: .75}),
 		text.NewAutoRow("Unfiltered skill totals also retain contacts without a valid set number. Unknown-player contacts remain in team totals.", props.Text{Size: 7}),
 		row.New(2),
 		text.NewAutoRow("Source: supplied DVW scouting records. Reproduce with the same input, set filter, and report mode.", props.Text{Size: 7}),

@@ -134,9 +134,9 @@ func addSetChartPage(m core.Maroto, summary *Summary) error {
 	widthRatios := setChartWidthRatios(summary)
 	rows := []core.Row{
 		text.NewAutoRow("Score lead by set", props.Text{Size: 14, Style: fontstyle.Bold}),
-		text.NewAutoRow(reportPeriod(summary), props.Text{Size: 8}),
-		text.NewAutoRow(fmt.Sprintf("Shared lead scale: -%d to +%d points. Lead = home minus away; each step is one point record, not elapsed time.", maximum, maximum), props.Text{Size: 7}),
-		text.NewAutoRow("BP = wins / served rallies; SO = wins / receiving rallies. Counts describe recorded events; no performance thresholds are applied.", props.Text{Size: 7}),
+		text.NewAutoRow(reportPeriod(summary), props.Text{Size: 8, Bottom: .75}),
+		text.NewAutoRow(fmt.Sprintf("Shared lead scale: -%d to +%d points. Lead = home minus away; each step is one point record, not elapsed time.", maximum, maximum), props.Text{Size: 7, Bottom: .75}),
+		text.NewAutoRow("BP = wins / served rallies; SO = wins / receiving rallies. Counts describe recorded events; no performance thresholds are applied.", props.Text{Size: 7, Bottom: 2}),
 	}
 	for _, set := range summary.Sets {
 		setSummary := *summary
@@ -316,7 +316,7 @@ func reportHeader(m core.Maroto, s *Summary) {
 	m.AddRows(row.New(15).Add(cols...), row.New(1.5))
 	for _, set := range s.Sets {
 		if set.DurationEstimated {
-			m.AddRows(text.NewAutoRow("~ duration: elapsed time between first and last timestamped rally events; partial files may cover only part of a set.", props.Text{Size: 6}))
+			m.AddRows(text.NewAutoRow("~ duration: elapsed time between first and last timestamped rally events; partial files may cover only part of a set.", props.Text{Size: 6, Bottom: 1.5}))
 			break
 		}
 	}
@@ -529,7 +529,7 @@ func footerTables(m core.Maroto, s *Summary) {
 					values = append(values, names[j/2], "", "", "", "", "", "", "")
 				case j < 6:
 					a, b := s.Teams[0].Phases[j/2], s.Teams[1].Phases[j/2]
-					values = append(values, count(a.Errors), count(a.Blocked), percent(a.Winners, a.Total), count(a.Total), count(b.Total), percent(b.Winners, b.Total), count(b.Blocked), count(b.Errors))
+					values = append(values, attackPhaseValues(a, b)...)
 				default:
 					values = append(values, "", "", "", "", "", "", "", "")
 				}
@@ -550,8 +550,8 @@ func footerTables(m core.Maroto, s *Summary) {
 			addSeparatedRow(tableRow(allWidths, values, alternatingShade(j+1), 3.7, 5.8, fontstyle.Normal), len(rotationWidths[0]), len(rotationWidths[0])+1+len(phaseWidths))
 		}
 	}
-	m.AddRows(text.NewAutoRow("Lineup badges show starting positions and substitution targets; a dot means the replaced player is unknown. Rally rates omit score corrections and rallies without a recorded serve.", props.Text{Size: 5.3, Top: 1}))
-	m.AddRows(text.NewAutoRow("Attack phases are inferred from contact order; exact parity with datavolley's phase classification has not been established.", props.Text{Size: 5.3}))
+	m.AddRows(text.NewAutoRow("Lineup badges show starting positions and substitution targets; a dot means the replaced player is unknown. Rally rates omit score corrections and rallies without a recorded serve.", props.Text{Size: 5.3, Top: 2.5, Bottom: .75, VerticalPadding: .5}))
+	m.AddRows(text.NewAutoRow("Attack phases are inferred from contact order. Phase counts include zeros; - = no attempts for a rate. Left = home team; right = away team. Exact parity with datavolley's classification has not been established.", props.Text{Size: 5.3, Top: .5, Bottom: .5, VerticalPadding: .5}))
 }
 
 func populatedRotations(team Team, order []int) []int {
@@ -638,5 +638,12 @@ func rotationValue(p TeamPeriod, metric int) string {
 		return percent(p.Sideouts, p.ReceiveRallies)
 	default:
 		return percent(p.Reception.Perfect, p.Reception.Total)
+	}
+}
+
+func attackPhaseValues(home, away SkillStats) []string {
+	return []string{
+		strconv.Itoa(home.Errors), strconv.Itoa(home.Blocked), percent(home.Winners, home.Total), strconv.Itoa(home.Total),
+		strconv.Itoa(away.Total), percent(away.Winners, away.Total), strconv.Itoa(away.Blocked), strconv.Itoa(away.Errors),
 	}
 }

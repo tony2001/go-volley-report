@@ -30,3 +30,24 @@ func TestReportValues(t *testing.T) {
 		t.Fatalf("inconsistent point attribution must stay unavailable: %s", got)
 	}
 }
+
+func TestAttackPhaseValues(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		home, away SkillStats
+		want       []string
+	}{
+		{"no attacks", SkillStats{}, SkillStats{}, []string{"0", "0", "-", "0", "0", "-", "0", "0"}},
+		{"zero outcomes", SkillStats{Total: 5}, SkillStats{Total: 10, Winners: 3, Errors: 2, Blocked: 1}, []string{"0", "0", "0%", "5", "10", "30%", "1", "2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := attackPhaseValues(tc.home, tc.away)
+			for i, want := range tc.want {
+				if got[i] != want {
+					t.Fatalf("column %d: got %q, want %q", i, got[i], want)
+				}
+			}
+		})
+	}
+}

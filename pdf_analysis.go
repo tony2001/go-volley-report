@@ -84,7 +84,7 @@ func reportScopeRows(summary *Summary) []core.Row {
 	}
 	return []core.Row{text.NewAutoRow(
 		fmt.Sprintf("Report scope: sets %v. Match result metadata can include other sets.", summary.SelectedSets),
-		props.Text{Size: 8},
+		props.Text{Size: 8, Top: 1, Bottom: 2},
 	)}
 }
 
@@ -92,7 +92,7 @@ func addRotationRows(m core.Maroto, s *Summary) {
 	m.AddRows(text.NewAutoRow("SO = points won while receiving. BP = points won while serving. Counts include completed rallies with consecutive scores. P1-P6 identify the team's setter position; ? means unknown.", props.Text{Size: 8}), row.New(3))
 	widths := []int{120, 120, 120, 120, 130, 130, 130, 130}
 	for team := range s.Teams {
-		m.AddRows(text.NewAutoRow(s.Teams[team].Name, props.Text{Style: fontstyle.Bold}),
+		m.AddRows(text.NewAutoRow(s.Teams[team].Name, props.Text{Style: fontstyle.Bold, Top: 1, Bottom: 2}),
 			tableRow(widths, []string{"Set", "Position", "Won", "Lost", "SO won/recv", "SO%", "BP won/serve", "BP%"}, shadeHeader, 7, 8, fontstyle.Normal))
 		found := false
 		for i, p := range s.RotationPeriods {
@@ -136,7 +136,7 @@ func addDistributionRows(m core.Maroto, s *Summary) {
 	m.AddRows(text.NewAutoRow("Setter attribution requires the immediately preceding contact to be a set by the same team. ? means unknown. Rec is the reception grade on the first attack; - means no reception context. Share is within the same set, setter, rotation and reception context.", props.Text{Size: 8}), row.New(3))
 	widths := []int{55, 70, 55, 60, 90, 65, 90, 70, 75, 90, 85, 100, 95}
 	for team := range s.Teams {
-		m.AddRows(text.NewAutoRow(s.Teams[team].Name, props.Text{Style: fontstyle.Bold}),
+		m.AddRows(text.NewAutoRow(s.Teams[team].Name, props.Text{Style: fontstyle.Bold, Top: 1, Bottom: 2}),
 			tableRow(widths, []string{"Set", "Setter", "Rot", "Rec", "Attacker", "Zone", "Combo", "Att", "Share", "Kill", "Kill%", "Err/Blk", "Eff%"}, shadeHeader, 7, 7, fontstyle.Normal))
 		found := false
 		for i, g := range s.Distribution {
@@ -241,7 +241,7 @@ func courtDirectionLegendRows() []core.Row {
 		text.NewAutoRow("Court: 9 x 18 m. Panels share the same scale, including the space outside the court.", props.Text{Size: 7}),
 		text.NewAutoRow("Starts face upward after a 180-degree rotation where needed. End-only positions retain their recorded orientation.", props.Text{Size: 7}),
 		row.New(4).Add(columns...),
-		text.NewAutoRow("Circle = start; arrow = end; cross = start only; square = end only. Unlocated contacts are counted but cannot be plotted.", props.Text{Size: 7}),
+		text.NewAutoRow("Circle = start; arrow = end; cross = start only; square = end only. Unlocated contacts are counted but cannot be plotted.", props.Text{Size: 7, Bottom: 2}),
 	}
 }
 
